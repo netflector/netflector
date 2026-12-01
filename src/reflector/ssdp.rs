@@ -17,7 +17,8 @@ use crate::net::ssdp::{
 use crate::net::stream_buffer::StreamBuffer;
 use crate::reactor::Reactor;
 
-use super::dial::{ProxyPlacement, rewrite_location};
+use super::dial::rewrite_location;
+use super::proxy::ProxyPlacement;
 use super::{
     BuildError, InterfaceMap, ReplyRewrite, Rewrite, SearchProtocol, Verdict, build_pair,
     directional_verdict,
@@ -61,7 +62,7 @@ impl ReplyRewrite for DialRewrite {
             log::debug!("SSDP: source or target has no IPv4; DIAL rewrite skipped");
             return Rewrite::Verbatim;
         };
-        let (ctx, target_iface) = dispatcher.dial_context(self.target);
+        let (registry, target_iface) = dispatcher.proxy_registry(self.target);
         let placement = ProxyPlacement {
             source_capture: egress,
             source,
@@ -70,7 +71,13 @@ impl ReplyRewrite for DialRewrite {
             target_iface,
         };
         self.scratch.clear();
-        if rewrite_location(ctx, reactor, packet.payload, placement, &mut self.scratch) {
+        if rewrite_location(
+            registry,
+            reactor,
+            packet.payload,
+            placement,
+            &mut self.scratch,
+        ) {
             Rewrite::Replaced(self.scratch.pending())
         } else {
             Rewrite::Verbatim
@@ -215,7 +222,7 @@ mod tests {
             target_iface: None,
         };
         assert!(rewrite_location(
-            &mut crate::dispatch::DialContext::new(),
+            &mut crate::dispatch::ProxyRegistry::new(),
             &mut Reactor::new().expect("reactor"),
             &payload,
             placement,

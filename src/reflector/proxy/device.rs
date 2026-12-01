@@ -1,8 +1,9 @@
-//! The per-device DIAL proxy: a reactor [`Handler`] fronting one device's HTTP endpoints.
+//! The per-device proxy: a reactor [`Handler`] fronting one device's HTTP endpoints.
 //!
-//! [`DialDeviceProxy`] owns a description listener, a REST listener and a pool of live
-//! [`Connection`]s. Its own eviction belongs to the [`DialContext`](crate::dispatch::DialContext)
-//! registry; it only sweeps its connections past their connect/idle deadlines.
+//! [`DeviceProxy`] owns a description listener, a REST listener and a pool of live
+//! [`Connection`]s. Its own eviction belongs to the
+//! [`ProxyRegistry`](crate::dispatch::ProxyRegistry); it only sweeps its connections past their
+//! connect/idle deadlines.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
@@ -51,7 +52,7 @@ impl fmt::Display for Listener {
     }
 }
 
-pub(super) struct DialDeviceProxy {
+pub(super) struct DeviceProxy {
     /// Set by [`adopt_key`](Handler::adopt_key) at registration.
     key: Option<HandlerKey>,
     /// The target-interface address device connections bind, so the device sees a same-segment
@@ -71,7 +72,7 @@ pub(super) struct DialDeviceProxy {
     conns: Arena<Connection>,
 }
 
-impl DialDeviceProxy {
+impl DeviceProxy {
     pub(super) fn new(
         target: Ipv4Addr,
         target_iface: Option<InterfaceName>,
@@ -307,7 +308,7 @@ impl DialDeviceProxy {
     }
 }
 
-impl Handler for DialDeviceProxy {
+impl Handler for DeviceProxy {
     fn adopt_key(&mut self, key: HandlerKey) {
         self.key = Some(key);
     }
@@ -369,12 +370,12 @@ mod tests {
     /// `start_connection`'s watches resolve without dispatching through the reactor. Returns the proxy and
     /// its REST listener address (a client connects there to reach `accept_rest`); `rest_endpoint` starts
     /// unlearned.
-    fn watched_proxy(reactor: &mut Reactor) -> (DialDeviceProxy, SocketAddrV4) {
+    fn watched_proxy(reactor: &mut Reactor) -> (DeviceProxy, SocketAddrV4) {
         let key = reactor.register(Box::new(NoopHandler));
         let desc = TcpSocket::listen(Ipv4Addr::LOCALHOST).expect("desc listen");
         let rest = TcpSocket::listen(Ipv4Addr::LOCALHOST).expect("rest listen");
         let rest_addr = rest.local_addr();
-        let mut proxy = DialDeviceProxy::new(
+        let mut proxy = DeviceProxy::new(
             Ipv4Addr::LOCALHOST,
             None, // no egress pin on loopback
             desc,
