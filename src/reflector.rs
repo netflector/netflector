@@ -9,6 +9,7 @@ pub(crate) mod udp;
 pub(crate) mod wol;
 pub(crate) mod wsd;
 
+mod proxy;
 mod search;
 mod simple;
 

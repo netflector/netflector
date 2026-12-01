@@ -249,7 +249,7 @@ fn forward_reports_source_eof_when_the_peer_closes_its_write() {
 
 /// A reactor plus a `Connection` whose client/device sockets are watched loopback pairs, with the
 /// far ends returned so a test can drive traffic and observe what the proxy forwards: `client_peer`
-/// stands in for the DIAL client, `device_peer` for the device.
+/// stands in for the client, `device_peer` for the device.
 fn watched_connection() -> (Reactor, Connection, TcpSocket, TcpSocket) {
     let mut reactor = Reactor::new().expect("reactor");
     let key = reactor.register(Box::new(NoopHandler));

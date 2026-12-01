@@ -7,11 +7,11 @@
 
 mod counters;
 mod datagram;
-mod dial_context;
 mod egress;
 mod interface_table;
 mod lifecycle;
 mod multicast;
+mod proxy_registry;
 mod reassembly;
 
 #[cfg(test)]
@@ -19,8 +19,8 @@ mod pair_tests;
 
 pub(crate) use self::counters::{MessageType, Outcome};
 pub(crate) use self::datagram::DatagramSource;
-pub(crate) use self::dial_context::{DialContext, DialProxyKey};
 pub(crate) use self::multicast::{JoinError, Wanted, igmp_max_memberships_hint};
+pub(crate) use self::proxy_registry::{ProxyKey, ProxyRegistry};
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -215,7 +215,7 @@ pub(crate) struct PacketDispatcher {
     /// Scratch for [`route`](Self::route), kept allocated so the data path doesn't allocate.
     route_keys: Vec<RegistrationKey>,
     lifecycle: InterfaceLifecycle,
-    dial: DialContext,
+    proxies: ProxyRegistry,
     egress: Egress,
     reassembly: Reassembler,
     report: Option<CounterReport>,
@@ -237,7 +237,7 @@ impl PacketDispatcher {
             registrations: Arena::new(),
             route_keys: Vec::new(),
             lifecycle: InterfaceLifecycle::new(),
-            dial: DialContext::new(),
+            proxies: ProxyRegistry::new(),
             egress: Egress::new(),
             reassembly: Reassembler::new(),
             report: None,
@@ -325,17 +325,17 @@ impl PacketDispatcher {
         self.table.egress_addrs(egress)
     }
 
-    /// The DIAL registry with the name of the interface behind `target`. One call returns both:
+    /// The proxy registry with the name of the interface behind `target`. One call returns both:
     /// a caller could not hold the borrowed name across a second `&mut self` accessor.
-    pub(crate) fn dial_context(
+    pub(crate) fn proxy_registry(
         &mut self,
         target: CaptureKey,
-    ) -> (&mut DialContext, Option<&InterfaceName>) {
+    ) -> (&mut ProxyRegistry, Option<&InterfaceName>) {
         let target_iface = self
             .table
             .interface_of(target)
             .and_then(|interface| self.table.interface_name(interface));
-        (&mut self.dial, target_iface)
+        (&mut self.proxies, target_iface)
     }
 
     /// The kernel ifindex behind `capture`; `None` while its interface is not bound: parked, or
@@ -635,7 +635,7 @@ impl PacketDispatcher {
         } else {
             Vec::new()
         };
-        self.dial.evict_on_interface_change(
+        self.proxies.evict_on_interface_change(
             reactor,
             &changes.v4_moved,
             "after its interface's address changed",
@@ -648,7 +648,7 @@ impl PacketDispatcher {
         self.after_repair(&[], rebuilt, reactor);
     }
 
-    /// Evict the DIAL proxies on each rebuilt interface, then tell the reflectors once about every
+    /// Evict the device proxies on each rebuilt interface, then tell the reflectors once about every
     /// capture that changed, now that the table is repaired.
     fn after_repair(
         &mut self,
@@ -663,7 +663,7 @@ impl PacketDispatcher {
             } else {
                 "after its interface was re-bound"
             };
-            self.dial
+            self.proxies
                 .evict_on_interface_change(reactor, &rebuilt.captures, reason);
             for capture in rebuilt.captures {
                 if !changed.contains(&capture) {
@@ -712,7 +712,7 @@ impl Handler for PacketDispatcher {
         self.registrations
             .handlers()
             .filter_map(|(_, handler)| handler.next_deadline())
-            .chain(self.dial.next_grace())
+            .chain(self.proxies.next_grace())
             .chain(self.report.as_ref().map(|r| r.next))
             .chain(Some(self.lifecycle.next_reconcile()))
             .chain(Some(self.lifecycle.next_recheck()))
@@ -736,7 +736,7 @@ impl Handler for PacketDispatcher {
             handler.on_deadline(now, self, reactor);
             self.registrations.restore_handler(key.0, handler);
         }
-        self.dial.sweep(now, reactor);
+        self.proxies.sweep(now, reactor);
 
         if let Some(report) = &mut self.report
             && now >= report.next

@@ -30,7 +30,7 @@ pub(super) const RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// What a monitor drain or a re-read found, as the captures on the interfaces concerned.
 #[derive(Default)]
 pub(super) struct Changes {
-    /// The interface moved (or failed to re-resolve) its IPv4 address; DIAL proxies bind v4.
+    /// The interface moved (or failed to re-resolve) its IPv4 address; device proxies bind v4.
     pub(super) v4_moved: Vec<CaptureKey>,
     /// The interface moved an address of either family.
     pub(super) touched: Vec<CaptureKey>,

@@ -814,7 +814,7 @@ mod tests {
         let change = table.refresh(key)?;
         assert!(
             !change.v4,
-            "re-resolving the unchanged loopback reports no v4 move, the bit the DIAL eviction gates on",
+            "re-resolving the unchanged loopback reports no v4 move, the bit the proxy eviction gates on",
         );
         rename(&mut table, key, "nf-gone0");
         table.step(key, Instant::now());

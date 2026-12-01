@@ -1,5 +1,5 @@
-//! Registry of minted DIAL proxies, one per device, shared by the SSDP advertisement and
-//! search-response paths.
+//! Registry of minted device proxies, one per device, shared by every path that rewrites an
+//! advertised address to one.
 
 use std::net::SocketAddrV4;
 use std::time::Instant;
@@ -9,56 +9,56 @@ use crate::reactor::{HandlerKey, Reactor};
 
 use super::CaptureKey;
 
-/// Daemon-wide cap on minted DIAL proxies. At the cap a new device's `LOCATION` is reflected
-/// unchanged rather than evicting a live proxy. Not per device: the endpoint comes from the
-/// advertisement's own `LOCATION`, so an attacker names a fresh address per mint.
-const MAX_DIAL_PROXIES: usize = 64;
+/// Daemon-wide cap on minted proxies. At the cap a new device's address is reflected unchanged
+/// rather than evicting a live proxy. Not per device: the endpoint comes from the advertisement
+/// itself, so an attacker names a fresh address per mint.
+const MAX_PROXIES: usize = 64;
 
 /// The target is in the key: two pairs sharing a source both see one endpoint when their target
 /// segments overlap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct DialProxyKey {
+pub(crate) struct ProxyKey {
     pub(crate) source: CaptureKey,
     pub(crate) target: CaptureKey,
     pub(crate) endpoint: SocketAddrV4,
 }
 
-struct DialEntry {
+struct ProxyEntry {
     /// Stale once the proxy is evicted; the reactor no longer knows it.
     handler: HandlerKey,
-    /// The source-side description listener spliced into the device's `LOCATION`.
-    desc_addr: SocketAddrV4,
-    /// Eviction deadline, extended by each advertisement's `max-age`, never cut short.
-    desc_grace: Instant,
+    /// The source-side listener spliced into the device's advertised address.
+    listener: SocketAddrV4,
+    /// Eviction deadline, extended by each advertisement naming the device, never cut short.
+    grace: Instant,
 }
 
 /// An evicted proxy's entry is pruned on the next lookup or capacity check.
-pub(crate) struct DialContext {
-    proxies: LinearMap<DialProxyKey, DialEntry>,
+pub(crate) struct ProxyRegistry {
+    proxies: LinearMap<ProxyKey, ProxyEntry>,
 }
 
-impl DialContext {
+impl ProxyRegistry {
     pub(crate) fn new() -> Self {
         Self {
             proxies: LinearMap::new(),
         }
     }
 
-    /// The live proxy's listener address for `key`, its grace extended to `desc_grace` if that is
+    /// The live proxy's listener address for `key`, its grace extended to `grace` if that is
     /// later; a stale entry (proxy evicted) is pruned and reads as absent. Never earlier: anyone on
     /// the device's segment can send its advertisement with `max-age=0`, which would evict the
     /// proxy and drop its connections.
     pub(crate) fn lookup(
         &mut self,
-        key: DialProxyKey,
+        key: ProxyKey,
         reactor: &Reactor,
-        desc_grace: Instant,
+        grace: Instant,
     ) -> Option<SocketAddrV4> {
         if let Some(entry) = self.proxies.get_mut(&key)
             && reactor.is_registered(entry.handler)
         {
-            entry.desc_grace = entry.desc_grace.max(desc_grace);
-            return Some(entry.desc_addr);
+            entry.grace = entry.grace.max(grace);
+            return Some(entry.listener);
         }
         if self.proxies.remove(&key).is_some() {
             log::trace!("dial: pruning the stale proxy entry for {}", key.endpoint);
@@ -68,35 +68,35 @@ impl DialContext {
 
     pub(crate) fn has_capacity(&mut self, reactor: &Reactor) -> bool {
         self.proxies.retain(|_, p| reactor.is_registered(p.handler));
-        self.proxies.len() < MAX_DIAL_PROXIES
+        self.proxies.len() < MAX_PROXIES
     }
 
     pub(crate) fn insert(
         &mut self,
-        key: DialProxyKey,
+        key: ProxyKey,
         handler: HandlerKey,
-        desc_addr: SocketAddrV4,
-        desc_grace: Instant,
+        listener: SocketAddrV4,
+        grace: Instant,
     ) {
         self.proxies.insert(
             key,
-            DialEntry {
+            ProxyEntry {
                 handler,
-                desc_addr,
-                desc_grace,
+                listener,
+                grace,
             },
         );
     }
 
     pub(crate) fn next_grace(&self) -> Option<Instant> {
-        self.proxies.iter().map(|(_, p)| p.desc_grace).min()
+        self.proxies.iter().map(|(_, p)| p.grace).min()
     }
 
     fn evict_where(
         &mut self,
         reactor: &mut Reactor,
         reason: &str,
-        evict: impl Fn(&DialProxyKey, &DialEntry) -> bool,
+        evict: impl Fn(&ProxyKey, &ProxyEntry) -> bool,
     ) {
         self.proxies.retain(|key, p| {
             if evict(key, p) {
@@ -117,7 +117,7 @@ impl DialContext {
     }
 
     pub(crate) fn sweep(&mut self, now: Instant, reactor: &mut Reactor) {
-        self.evict_where(reactor, "past its grace", |_, p| now >= p.desc_grace);
+        self.evict_where(reactor, "past its grace", |_, p| now >= p.grace);
     }
 
     /// An address move or recreation on a proxy's source or target strands its listeners or its
@@ -138,8 +138,8 @@ impl DialContext {
 mod tests {
     use super::*;
 
-    impl DialContext {
-        /// The number of recorded proxies: a seam for the DIAL hook's tests in `reflector::dial`.
+    impl ProxyRegistry {
+        /// The number of recorded proxies: a seam for the proxy-minting tests.
         pub(crate) fn proxy_count(&self) -> usize {
             self.proxies.len()
         }
@@ -150,8 +150,8 @@ mod tests {
         }
 
         /// The recorded grace for `key`: a seam to assert what a re-advertisement did to it.
-        pub(crate) fn grace_of(&self, key: DialProxyKey) -> Option<Instant> {
-            self.proxies.get(&key).map(|p| p.desc_grace)
+        pub(crate) fn grace_of(&self, key: ProxyKey) -> Option<Instant> {
+            self.proxies.get(&key).map(|p| p.grace)
         }
     }
 
@@ -163,8 +163,8 @@ mod tests {
         SocketAddrV4::new(std::net::Ipv4Addr::new(10, 0, 0, n), 8008)
     }
 
-    fn key(s: u32, t: u32, e: SocketAddrV4) -> DialProxyKey {
-        DialProxyKey {
+    fn key(s: u32, t: u32, e: SocketAddrV4) -> ProxyKey {
+        ProxyKey {
             source: CaptureKey(s),
             target: CaptureKey(t),
             endpoint: e,
@@ -175,38 +175,38 @@ mod tests {
     #[cfg_attr(all(miri, not(target_os = "linux")), ignore = "needs a real kqueue")]
     fn next_grace_reports_the_soonest_or_none_when_empty() {
         let mut reactor = Reactor::new().unwrap();
-        let mut ctx = DialContext::new();
-        assert_eq!(ctx.next_grace(), None);
+        let mut registry = ProxyRegistry::new();
+        assert_eq!(registry.next_grace(), None);
 
         let base = Instant::now();
         let hk1 = reactor.register(Box::new(NoopHandler));
-        ctx.insert(key(0, 1, ep(1)), hk1, ep(9), base + Duration::from_secs(10));
+        registry.insert(key(0, 1, ep(1)), hk1, ep(9), base + Duration::from_secs(10));
         let hk2 = reactor.register(Box::new(NoopHandler));
-        ctx.insert(key(0, 1, ep(2)), hk2, ep(9), base + Duration::from_secs(5));
-        assert_eq!(ctx.next_grace(), Some(base + Duration::from_secs(5)));
+        registry.insert(key(0, 1, ep(2)), hk2, ep(9), base + Duration::from_secs(5));
+        assert_eq!(registry.next_grace(), Some(base + Duration::from_secs(5)));
     }
 
     #[test]
     #[cfg_attr(all(miri, not(target_os = "linux")), ignore = "needs a real kqueue")]
     fn lookup_finds_a_live_proxy_and_prunes_an_evicted_one() {
         let mut reactor = Reactor::new().unwrap();
-        let mut ctx = DialContext::new();
+        let mut registry = ProxyRegistry::new();
         let hk = reactor.register(Box::new(NoopHandler));
         let base = Instant::now();
-        ctx.insert(key(0, 1, ep(1)), hk, ep(9), base);
+        registry.insert(key(0, 1, ep(1)), hk, ep(9), base);
 
         // Live: found, and its grace is extended to the later deadline.
         let refreshed = base + Duration::from_secs(30);
         assert_eq!(
-            ctx.lookup(key(0, 1, ep(1)), &reactor, refreshed),
+            registry.lookup(key(0, 1, ep(1)), &reactor, refreshed),
             Some(ep(9))
         );
-        assert_eq!(ctx.grace_of(key(0, 1, ep(1))), Some(refreshed));
+        assert_eq!(registry.grace_of(key(0, 1, ep(1))), Some(refreshed));
 
         // Evicted: the stale entry is pruned and reported absent.
         reactor.unregister(hk).unwrap();
-        assert_eq!(ctx.lookup(key(0, 1, ep(1)), &reactor, base), None);
-        assert_eq!(ctx.proxy_count(), 0);
+        assert_eq!(registry.lookup(key(0, 1, ep(1)), &reactor, base), None);
+        assert_eq!(registry.proxy_count(), 0);
     }
 
     #[test]
@@ -214,21 +214,24 @@ mod tests {
     fn lookup_does_not_cross_targets() {
         // Only reachable when the two target segments carry the same address.
         let mut reactor = Reactor::new().unwrap();
-        let mut ctx = DialContext::new();
+        let mut registry = ProxyRegistry::new();
         let base = Instant::now();
         let hk = reactor.register(Box::new(NoopHandler));
-        ctx.insert(key(0, 1, ep(1)), hk, ep(9), base);
+        registry.insert(key(0, 1, ep(1)), hk, ep(9), base);
 
-        assert_eq!(ctx.lookup(key(0, 1, ep(1)), &reactor, base), Some(ep(9)));
         assert_eq!(
-            ctx.lookup(key(0, 2, ep(1)), &reactor, base),
+            registry.lookup(key(0, 1, ep(1)), &reactor, base),
+            Some(ep(9))
+        );
+        assert_eq!(
+            registry.lookup(key(0, 2, ep(1)), &reactor, base),
             None,
             "a different target is a different proxy"
         );
     }
 
     /// Insert a live proxy per index in `which`, each with its own endpoint.
-    fn fill(ctx: &mut DialContext, reactor: &mut Reactor, which: std::ops::Range<usize>) {
+    fn fill(registry: &mut ProxyRegistry, reactor: &mut Reactor, which: std::ops::Range<usize>) {
         let grace = Instant::now() + Duration::from_mins(1);
         for i in which {
             let hk = reactor.register(Box::new(NoopHandler));
@@ -236,7 +239,7 @@ mod tests {
                 std::net::Ipv4Addr::new(10, 0, 0, u8::try_from(i).unwrap()),
                 8008,
             );
-            ctx.insert(key(0, 1, ep), hk, ep, grace);
+            registry.insert(key(0, 1, ep), hk, ep, grace);
         }
     }
 
@@ -244,32 +247,28 @@ mod tests {
     #[cfg_attr(all(miri, not(target_os = "linux")), ignore = "needs a real kqueue")]
     fn the_cap_refuses_a_further_mint() {
         let mut reactor = Reactor::new().unwrap();
-        let mut ctx = DialContext::new();
-        fill(&mut ctx, &mut reactor, 0..MAX_DIAL_PROXIES - 1);
-        assert!(ctx.has_capacity(&reactor));
+        let mut registry = ProxyRegistry::new();
+        fill(&mut registry, &mut reactor, 0..MAX_PROXIES - 1);
+        assert!(registry.has_capacity(&reactor));
 
-        fill(
-            &mut ctx,
-            &mut reactor,
-            MAX_DIAL_PROXIES - 1..MAX_DIAL_PROXIES,
-        );
-        assert_eq!(ctx.proxy_count(), MAX_DIAL_PROXIES);
-        assert!(!ctx.has_capacity(&reactor));
+        fill(&mut registry, &mut reactor, MAX_PROXIES - 1..MAX_PROXIES);
+        assert_eq!(registry.proxy_count(), MAX_PROXIES);
+        assert!(!registry.has_capacity(&reactor));
     }
 
     #[test]
     #[cfg_attr(all(miri, not(target_os = "linux")), ignore = "needs a real kqueue")]
     fn capacity_prunes_evicted_entries_before_checking() {
         let mut reactor = Reactor::new().unwrap();
-        let mut ctx = DialContext::new();
-        fill(&mut ctx, &mut reactor, 0..MAX_DIAL_PROXIES);
-        assert!(!ctx.has_capacity(&reactor));
+        let mut registry = ProxyRegistry::new();
+        fill(&mut registry, &mut reactor, 0..MAX_PROXIES);
+        assert!(!registry.has_capacity(&reactor));
 
-        reactor.unregister(ctx.handler_keys()[0]).unwrap();
-        assert!(ctx.has_capacity(&reactor));
+        reactor.unregister(registry.handler_keys()[0]).unwrap();
+        assert!(registry.has_capacity(&reactor));
         assert_eq!(
-            ctx.proxy_count(),
-            MAX_DIAL_PROXIES - 1,
+            registry.proxy_count(),
+            MAX_PROXIES - 1,
             "the dead entry is gone, not merely skipped"
         );
     }
