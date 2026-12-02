@@ -233,6 +233,25 @@ is rejected at startup.
 Enable WS-Discovery reflection.
 Boolean, default
 .Cm false .
+.It Ic wsd_proxy
+Proxy the WS-Discovery metadata of computers, such as a Samba host running
+wsdd.
+Boolean, default
+.Cm false .
+Windows Explorer's Network view doesn't list a computer whose advertised
+address is on another subnet.
+With
+.Ic wsd_proxy ,
+that address is replaced with a listener on
+.Ic source_if
+that forwards each request to the computer.
+Printers, scanners and cameras are relayed unchanged.
+The listeners take ephemeral TCP ports and need the same firewall rule as
+.Ic dial .
+Requires
+.Ic wsd
+and an IPv4-capable
+.Ic address_family .
 .It Ic bidirectional
 Also relay every enabled protocol from
 .Ic target_if
@@ -300,7 +319,8 @@ says.
 .Ic NAME ,
 or any entry field:
 .Ic SOURCE_IF , TARGET_IF , SOURCE_PEERS , TARGET_PEERS , MACS , WOL , MDNS ,
-.Ic MDNS_SERVICES , SSDP , WSD , DIAL , WOL_PORTS , ADDRESS_FAMILY , BIDIRECTIONAL , UDP_PORTS ,
+.Ic MDNS_SERVICES , SSDP , WSD , DIAL , WSD_PROXY , WOL_PORTS , ADDRESS_FAMILY , BIDIRECTIONAL ,
+.Ic UDP_PORTS ,
 .Ic UDP_GROUPS , UDP_BROADCAST .
 Case-insensitive.
 .El

@@ -752,6 +752,17 @@ impl Tun {
     }
 }
 
+/// A capture from `testdata/wsd` (see its README), as `(file name, bytes)`.
+macro_rules! wsd_capture {
+    ($name:literal) => {
+        (
+            $name,
+            &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/wsd/", $name))[..],
+        )
+    };
+}
+pub(crate) use wsd_capture;
+
 #[cfg(test)]
 mod tests {
     use super::*;

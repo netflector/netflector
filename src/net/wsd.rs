@@ -35,65 +35,107 @@ pub(crate) fn classify(payload: &[u8]) -> Option<WsdKind> {
 }
 
 fn action_segment(payload: &[u8]) -> Option<&[u8]> {
-    let (uri, _) = element_text(payload, b"Action")?;
+    let (_, uri) = elements(payload).find(|(name, _)| name.eq_ignore_ascii_case(b"Action"))?;
     uri.rsplit(|&b| b == b'/').next().filter(|s| !s.is_empty())
 }
 
 /// At least one `XAddrs` URI, and every one a link-local or [`is_never_a_peer`] literal. A hostname
 /// or unparseable URI reads as `false`: not provably dead.
 pub(crate) fn advertises_only_unreachable(payload: &[u8]) -> bool {
-    // Every XAddrs element counts: a ProbeMatches carries one per ProbeMatch.
     let mut saw_ip = false;
-    let mut rest = payload;
-    while let Some((text, after)) = element_text(rest, b"XAddrs") {
-        for uri in text.split(|b: &u8| b.is_ascii_whitespace()) {
-            if uri.is_empty() {
-                continue;
-            }
-            match url_host_ip(uri) {
-                Some(ip) if is_link_local(ip) || is_never_a_peer(ip) => saw_ip = true,
-                _ => return false,
-            }
+    for (_, uri) in xaddrs_uris(payload) {
+        match url_host_ip(uri) {
+            Some(ip) if is_link_local(ip) || is_never_a_peer(ip) => saw_ip = true,
+            _ => return false,
         }
-        rest = after;
     }
     saw_ip
 }
 
-/// The trimmed text of the first element with local name `local_name` (any prefix, any attributes;
-/// ONVIF sends `mustUnderstand`), and the remainder after it. Scoped to tags, so the token in body
-/// text can't match.
-fn element_text<'a>(payload: &'a [u8], local_name: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+/// Every URI in every `XAddrs` element (a `ProbeMatches` carries one per `ProbeMatch`), with its
+/// offset in `payload`.
+fn xaddrs_uris(payload: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+    let texts = elements(payload)
+        .filter(|(name, _)| name.eq_ignore_ascii_case(b"XAddrs"))
+        .map(|(_, text)| text);
+    uris_with_offsets(payload, texts)
+}
+
+/// The `XAddrs` URIs of every `Hello`, `ProbeMatch` and `ResolveMatch` whose `Types` list a
+/// `Computer`, with their offsets in `payload`. A `Bye`'s are left out: that device is leaving.
+pub(crate) fn computer_xaddrs_uris(payload: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+    // `None` outside a match, else whether its `Types` list a `Computer`.
+    let mut computer = None;
+    let texts = elements(payload).filter_map(move |(name, text)| {
+        if [&b"Hello"[..], b"ProbeMatch", b"ResolveMatch"]
+            .iter()
+            .any(|tag| name.eq_ignore_ascii_case(tag))
+        {
+            computer = Some(false);
+        } else if name.eq_ignore_ascii_case(b"Types") {
+            computer = computer.map(|_| lists_computer(text));
+        } else if name.eq_ignore_ascii_case(b"XAddrs") && computer == Some(true) {
+            return Some(text);
+        }
+        None
+    });
+    uris_with_offsets(payload, texts)
+}
+
+/// By local name: the prefix is the sender's to choose (wsdd and Windows use `pub`).
+fn lists_computer(types: &[u8]) -> bool {
+    types
+        .split(u8::is_ascii_whitespace)
+        .any(|qname| qname.rsplit(|&b| b == b':').next() == Some(b"Computer"))
+}
+
+fn uris_with_offsets<'a>(
+    payload: &'a [u8],
+    texts: impl Iterator<Item = &'a [u8]>,
+) -> impl Iterator<Item = (usize, &'a [u8])> {
+    let base = payload.as_ptr().addr();
+    texts
+        .flat_map(|text| {
+            text.split(u8::is_ascii_whitespace)
+                .filter(|uri| !uri.is_empty())
+        })
+        .map(move |uri| (uri.as_ptr().addr() - base, uri))
+}
+
+/// Each start tag's local name (any prefix, any attributes; ONVIF sends `mustUnderstand`) and the
+/// trimmed text up to the next tag. Scoped to tags, so a name in body text can't match.
+fn elements(payload: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let mut rest = payload;
-    while let Some(open) = rest.iter().position(|&b| b == b'<') {
-        rest = &rest[open + 1..];
-        let close = rest.iter().position(|&b| b == b'>')?;
-        let (tag, after) = rest.split_at(close);
-        rest = &after[1..];
-        // closing tag, XML declaration, comment/doctype
-        if matches!(tag.first().copied(), Some(b'/' | b'?' | b'!')) {
-            continue;
-        }
-        // self-closed: no text content
-        if tag.last() == Some(&b'/') {
-            continue;
-        }
-        let name = tag
-            .split(|&b| b.is_ascii_whitespace() || b == b'/')
-            .next()
-            .unwrap_or(tag);
-        let local = name.rsplit(|&b| b == b':').next().unwrap_or(name);
-        if local.eq_ignore_ascii_case(local_name) {
+    std::iter::from_fn(move || {
+        loop {
+            let open = rest.iter().position(|&b| b == b'<')?;
+            rest = &rest[open + 1..];
+            let close = rest.iter().position(|&b| b == b'>')?;
+            let (tag, after) = rest.split_at(close);
+            rest = &after[1..];
+            // closing tag, XML declaration, comment/doctype
+            if matches!(tag.first().copied(), Some(b'/' | b'?' | b'!')) {
+                continue;
+            }
+            // self-closed: no text content
+            if tag.last() == Some(&b'/') {
+                continue;
+            }
+            let name = tag
+                .split(|&b| b.is_ascii_whitespace() || b == b'/')
+                .next()
+                .unwrap_or(tag);
+            let local = name.rsplit(|&b| b == b':').next().unwrap_or(name);
             let end = rest.iter().position(|&b| b == b'<').unwrap_or(rest.len());
-            return Some((rest[..end].trim_ascii(), &rest[end..]));
+            return Some((local, rest[..end].trim_ascii()));
         }
-    }
-    None
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::wsd_capture;
 
     /// The WS-Discovery Action namespaces: the 2005/04 draft (ONVIF) and the 2009/01 standard.
     const NS_2005: &str = "http://schemas.xmlsoap.org/ws/2005/04/discovery";
@@ -451,6 +493,123 @@ urn:schemas-xmlsoap-org:ws:2005:04:discovery
             "http://169.254.1.5:5357/a",
             "http://10.0.0.2:5357/b"
         )));
+    }
+
+    #[test]
+    fn xaddrs_uris_spans_every_element_with_offsets() {
+        let msg =
+            b"<d:ProbeMatch><d:XAddrs> http://10.0.0.5:5357/a\thttps://10.0.0.5/b </d:XAddrs>\
+            </d:ProbeMatch><d:ProbeMatch><d:XAddrs>http://10.0.0.6/c</d:XAddrs></d:ProbeMatch>";
+        let uris: Vec<(usize, &[u8])> = xaddrs_uris(msg).collect();
+        let expected: [&[u8]; 3] = [
+            b"http://10.0.0.5:5357/a",
+            b"https://10.0.0.5/b",
+            b"http://10.0.0.6/c",
+        ];
+        assert_eq!(
+            uris.iter().map(|&(_, uri)| uri).collect::<Vec<_>>(),
+            expected
+        );
+        for (offset, uri) in uris {
+            assert_eq!(&msg[offset..offset + uri.len()], uri);
+        }
+    }
+
+    #[test]
+    fn computer_xaddrs_uris_takes_only_computer_matches() {
+        let msg = b"<d:ProbeMatches>\
+            <d:ProbeMatch><d:Types>dn:NetworkVideoTransmitter</d:Types>\
+            <d:XAddrs>http://10.0.0.7/onvif</d:XAddrs></d:ProbeMatch>\
+            <d:ProbeMatch><d:Types>wsdp:Device x:Computer</d:Types>\
+            <d:XAddrs>http://10.0.0.5:5357/a</d:XAddrs></d:ProbeMatch>\
+            <d:ProbeMatch><d:XAddrs>http://10.0.0.6/b</d:XAddrs></d:ProbeMatch>\
+            </d:ProbeMatches>";
+        let uris: Vec<(usize, &[u8])> = computer_xaddrs_uris(msg).collect();
+        let expected: [&[u8]; 1] = [b"http://10.0.0.5:5357/a"];
+        assert_eq!(
+            uris.iter().map(|&(_, uri)| uri).collect::<Vec<_>>(),
+            expected
+        );
+        let (offset, uri) = uris[0];
+        assert_eq!(&msg[offset..offset + uri.len()], uri);
+    }
+
+    #[test]
+    fn non_computer_messages_offer_no_xaddrs() {
+        let bye = b"<d:Bye><d:Types>pub:Computer</d:Types>\
+            <d:XAddrs>http://10.0.0.5:5357/a</d:XAddrs></d:Bye>";
+        for msg in [
+            &bye[..],
+            PROBEMATCHES_ONVIF_UNIVIEW.as_bytes(),
+            RESOLVEMATCHES_MS_WSDAPI.as_bytes(),
+        ] {
+            assert_eq!(
+                computer_xaddrs_uris(msg).count(),
+                0,
+                "{}",
+                msg.escape_ascii()
+            );
+        }
+    }
+
+    #[test]
+    fn real_computers_offer_their_xaddrs() {
+        const WSDD: &[u8] = b"http://10.88.0.3:5357/bd2a7b5f-c94d-518e-ac1d-4eea40245664";
+        const WSDD2: &[u8] = b"http://10.88.0.3:3702/6da9aafd-ea99-4267-b317-2fac36d94f64";
+        const WINDOWS_VM: &[u8] =
+            b"http://192.168.1.187:5357/e93d3f92-f8b1-4534-bc13-9dd167758003/";
+        const WINDOWS: &[u8] = b"http://10.0.30.109:5357/2fcf207f-ff99-4f19-9eaa-c63431e62f77/";
+        for ((name, msg), expected) in [
+            // wsdd's Hello lists no Types and its ProbeMatches no XAddrs: a client resolves.
+            (wsd_capture!("computer-wsdd-0.9-hello.xml"), None),
+            (wsd_capture!("computer-wsdd-0.9-probematches.xml"), None),
+            (
+                wsd_capture!("computer-wsdd-0.9-resolvematches.xml"),
+                Some(WSDD),
+            ),
+            (wsd_capture!("computer-wsdd2-1.8.7-hello.xml"), None),
+            (
+                wsd_capture!("computer-wsdd2-1.8.7-probematches.xml"),
+                Some(WSDD2),
+            ),
+            (
+                wsd_capture!("computer-wsdd2-1.8.7-resolvematches.xml"),
+                Some(WSDD2),
+            ),
+            (
+                wsd_capture!("computer-windows10-vm-hello.xml"),
+                Some(WINDOWS_VM),
+            ),
+            (wsd_capture!("computer-windows10-hello.xml"), Some(WINDOWS)),
+        ] {
+            let uris: Vec<&[u8]> = computer_xaddrs_uris(msg).map(|(_, uri)| uri).collect();
+            assert_eq!(uris, Vec::from_iter(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn real_cameras_and_printers_offer_no_xaddrs() {
+        for (name, msg) in [
+            wsd_capture!("camera-hikvision-ds-2cd2432f-iw-probematches.xml"),
+            wsd_capture!("camera-imou-ipc-a23-probematches.xml"),
+            wsd_capture!("camera-reolink-probematches.xml"),
+            wsd_capture!("camera-foscam-fi9821w-hello.xml"),
+            wsd_capture!("camera-planet-ica-hm101-hello.xml"),
+            wsd_capture!("printer-unknown-probematches.xml"),
+            wsd_capture!("printer-brother-mfc-l3740cdw-probematches.xml"),
+            wsd_capture!("printer-hp-m234sdw-probematches.xml"),
+            wsd_capture!("printer-epson-wf-2930-probematches.xml"),
+            wsd_capture!("printer-lexmark-mx310dn-probematches.xml"),
+            wsd_capture!("printer-canon-iradv4545-probematches.xml"),
+        ] {
+            assert!(
+                xaddrs_uris(msg).any(|(_, uri)| {
+                    uri.starts_with(b"http://") && url_host_ip(uri).is_some_and(|ip| ip.is_ipv4())
+                }),
+                "{name} has an http IPv4 XAddrs a computer would get proxied"
+            );
+            assert_eq!(computer_xaddrs_uris(msg).count(), 0, "{name}");
+        }
     }
 
     #[test]

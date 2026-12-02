@@ -1,0 +1,30 @@
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:pwg="http://www.hp.com/schemas/imaging/con/pwg/sm/1.0" xmlns:dd="http://www.hp.com/schemas/imaging/con/dictionaries/1.0" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:wsdp="http://schemas.xmlsoap.org/ws/2006/02/devprof" xmlns:wprt="http://schemas.microsoft.com/windows/2006/08/wdp/print" xmlns:wscn="http://schemas.microsoft.com/windows/2006/08/wdp/scan" xmlns:hpd="http://www.hp.com/schemas/imaging/con/discovery/2006/09/19" xmlns:ledm="http://www.hp.com/schemas/imaging/con/ledm/discoverytree/2007/07/01" xmlns:jobcapabilities="http://www.hp.com/schemas/imaging/img/ijc/2007/05/04">
+  <soap:Header>
+    <wsa:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</wsa:To>
+    <wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</wsa:Action>
+    <wsa:MessageID>urn:uuid:1cafbb4e-ca29-1f08-b814-a8b13b6caddc</wsa:MessageID>
+    <wsa:RelatesTo>urn:uuid:889edf6c-25a9-4275-4159-a176b5f4bcdb</wsa:RelatesTo>
+    <wsd:AppSequence InstanceId="126" MessageNumber="1446"/>
+  </soap:Header>
+  <soap:Body>
+    <wsd:ProbeMatches>
+      <wsd:ProbeMatch>
+        <wsa:EndpointReference>
+          <wsa:Address>urn:uuid:e62ac38c-1a52-42f9-83cb-dc98289c064e</wsa:Address>
+        </wsa:EndpointReference>
+        <wsd:Types>wsdp:Device wprt:PrintDeviceType wscn:ScanDeviceType hpd:hpDevice ledm:hpLEDMDeviceType jobcapabilities:hpJobCapabilitiesDeviceType</wsd:Types>
+        <wsd:XAddrs>http://192.168.100.40:3911/</wsd:XAddrs>
+        <wsd:MetadataVersion>49</wsd:MetadataVersion>
+        <hpd:VendorExtension>
+          <dd:HardwareAddress>00:00:5e:00:53:07</dd:HardwareAddress>
+          <dd:UUID>urn:uuid:E62AC38C-1A52-42F9-83CB-DC98289C064E</dd:UUID>
+          <dd:IPv4Address>192.168.100.40</dd:IPv4Address>
+          <dd:IPv6Addresses/>
+          <dd:Hostname>hplaserjetmfp</dd:Hostname>
+          <pwg:DeviceId>MFG:HP;MDL:HP LaserJet MFP M232-M237;DES:HP LaserJet MFP M234sdw;PRN:6GX01A;</pwg:DeviceId>
+          <dd:ManageabilityContractID>wsmct:MF;wsmcl:FL;wsmcv:4.0</dd:ManageabilityContractID>
+        </hpd:VendorExtension>
+      </wsd:ProbeMatch>
+    </wsd:ProbeMatches>
+  </soap:Body>
+</soap:Envelope>

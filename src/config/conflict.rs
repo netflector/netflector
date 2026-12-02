@@ -139,7 +139,7 @@ impl Reflector {
             let site_local = IpAddr::V6(SSDP_GROUP_V6_SITE_LOCAL);
             discovery(Protocol::Ssdp, SSDP_PORT, &[v4, link_local, site_local]);
         }
-        if self.wsd {
+        if self.wsd.is_some() {
             let v4 = IpAddr::V4(WSD_GROUP_V4);
             let v6 = IpAddr::V6(WSD_GROUP_V6);
             discovery(Protocol::Wsd, WSD_PORT, &[v4, v6]);
@@ -197,7 +197,7 @@ impl Reflector {
             Protocol::Mdns
         } else if self.ssdp.is_some() && other.ssdp.is_some() {
             Protocol::Ssdp
-        } else if self.wsd && other.wsd {
+        } else if self.wsd.is_some() && other.wsd.is_some() {
             Protocol::Wsd
         } else {
             return None;

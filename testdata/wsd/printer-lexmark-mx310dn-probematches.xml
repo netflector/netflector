@@ -1,0 +1,29 @@
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:wsdp="http://schemas.xmlsoap.org/ws/2006/02/devprof" xmlns:wsvc0="http://schemas.microsoft.com/windows/2006/08/wdp/scan" xmlns:wsvc1="http://schemas.microsoft.com/windows/2006/08/wdp/print">
+  <soap:Header>
+    <wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</wsa:Action>
+    <wsa:MessageID>urn:uuid:1737cd90-967a-4329-be1d-ee8f1f79c994</wsa:MessageID>
+    <wsa:RelatesTo>urn:uuid:b4761b57-991d-ce66-0521-122dbd5f4b6e</wsa:RelatesTo>
+    <wsa:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</wsa:To>
+    <wsd:AppSequence InstanceId="1698951247" MessageNumber="95"/>
+  </soap:Header>
+  <soap:Body>
+    <wsd:ProbeMatches>
+      <wsd:ProbeMatch>
+        <wsa:EndpointReference>
+          <wsa:Address>urn:uuid:72c7beb6-7042-4d96-bf8f-aeca8f9452f0</wsa:Address>
+        </wsa:EndpointReference>
+        <wsd:Types>wsdp:Device wsvc0:ScanDeviceType</wsd:Types>
+        <wsd:XAddrs>http://192.168.1.244:65001 http://[fe80::200:5eff:fe00:5309]:65001</wsd:XAddrs>
+        <wsd:MetadataVersion>70</wsd:MetadataVersion>
+      </wsd:ProbeMatch>
+      <wsd:ProbeMatch>
+        <wsa:EndpointReference>
+          <wsa:Address>urn:uuid:72c7beb6-7042-4d96-bf8f-aeca8f9452f0</wsa:Address>
+        </wsa:EndpointReference>
+        <wsd:Types>wsdp:Device wsvc1:PrintDeviceType</wsd:Types>
+        <wsd:XAddrs>http://192.168.1.244:65001 http://[fe80::200:5eff:fe00:5309]:65001</wsd:XAddrs>
+        <wsd:MetadataVersion>70</wsd:MetadataVersion>
+      </wsd:ProbeMatch>
+    </wsd:ProbeMatches>
+  </soap:Body>
+</soap:Envelope>

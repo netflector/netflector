@@ -1,0 +1,10 @@
+log_level = "debug"
+counters_interval_secs = 1
+
+# Both directions of one WSD proxy pair (see config-dial-mirrored.toml).
+[reflectors.nas]
+source_if = "nf_source"
+target_if = "nf_target"
+wsd = true
+wsd_proxy = true
+bidirectional = true

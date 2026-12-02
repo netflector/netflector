@@ -5,8 +5,8 @@ talk to each other sit on different L2 segments that don't forward each other's 
 multicasts. The classic case: a router with a wired LAN on one side and a Wi-Fi or IoT VLAN on the
 other, where a phone on Wi-Fi can't discover or cast to a TV on the LAN.
 
-It reflects four link-local protocols, adds an optional DIAL proxy on top of SSDP, and can relay any
-other UDP discovery protocol unchanged:
+It reflects four link-local protocols, adds optional DIAL and WSD proxies on top of SSDP and WSD, and
+can relay any other UDP discovery protocol unchanged:
 
 - **Wake-on-LAN**: magic packets sent on one interface are re-emitted on another, so a sender can
   wake a host on a different segment.
@@ -20,19 +20,22 @@ other UDP discovery protocol unchanged:
   `dial = true` on an SSDP entry; see [DIAL](#dial).
 - **WS-Discovery (WSD)**: SOAP-over-UDP discovery is relayed both ways, so a client on one segment can
   discover ONVIF cameras or Windows devices (printers, scanners) on the other.
+- **WSD proxy** *(optional, builds on WSD)*: Windows Explorer's Network view doesn't show computers
+  from another subnet, such as a Samba host. With `wsd_proxy = true` on a WSD entry, netflector puts a
+  proxy for each one on the client's subnet, so Explorer lists it. See [WSD proxy](#wsd-proxy).
 - **UDP relay**: datagrams to the configured ports and multicast groups (and broadcasts, if enabled)
   are copied to the other segment unchanged, source address and port included. This covers
   protocols netflector knows nothing about, such as Roon's SOOD or Syncthing's local discovery. See
   [UDP relay](#udp-relay).
 
 Each named entry bridges one `source_if` → `target_if` interface pair and enables any mix of the four
-reflected protocols and the relay; the DIAL proxy layers onto SSDP.
+reflected protocols and the relay. The DIAL proxy builds on SSDP, the WSD proxy on WSD.
 
 ## Contents
 
 - [Platform support](#platform-support)
 - [Run](#run): [privileges](#runtime-privileges), [Docker](#run-in-docker), [MikroTik](#on-mikrotik-routeros), [FreeBSD/OPNsense packages](#install-on-freebsd-and-opnsense)
-- [Configuration](#configuration): [env vars](#environment-variables), [`macs`](#the-macs-field), [`mdns_services`](#the-mdns_services-field), [`address_family`](#address_family), [per-protocol behavior](#per-protocol-behavior), [DIAL](#dial), [UDP relay](#udp-relay), [duplicate detection](#duplicate-detection)
+- [Configuration](#configuration): [env vars](#environment-variables), [`macs`](#the-macs-field), [`mdns_services`](#the-mdns_services-field), [`address_family`](#address_family), [per-protocol behavior](#per-protocol-behavior), [DIAL](#dial), [WSD proxy](#wsd-proxy), [UDP relay](#udp-relay), [duplicate detection](#duplicate-detection)
 - [Trust between segments](#trust-between-segments)
 - [Diagnostics](#diagnostics)
 - [Developing](#developing)
@@ -103,7 +106,7 @@ nothing else on the host uses. `--check-config` checks only the form of `user`; 
 looked up at startup.
 
 On Linux netflector then keeps no capability, except `CAP_NET_RAW` where the kernel still needs it
-to pin DIAL connections to their interface (before 5.7, unless backported). It tries the pin at
+to pin proxied connections to their interface (before 5.7, unless backported). It tries the pin at
 startup and logs which way it went. Where `CAP_NET_RAW` stays, a compromised process could still
 open captures on any interface. Without it, the process can open no new capture, but the ones it
 holds stay open: the kernel lets their owner re-bind them to any interface and send on it, so a
@@ -114,8 +117,8 @@ unset there.
 
 #### Linux
 
-Capture and injection use `AF_PACKET`, which requires `CAP_NET_RAW`. So does the DIAL proxy's
-interface pin (`SO_BINDTODEVICE`) on kernels before 5.7. Either run as root (and set `user` to drop
+Capture and injection use `AF_PACKET`, which requires `CAP_NET_RAW`. So does the DIAL and WSD
+proxies' interface pin (`SO_BINDTODEVICE`) on kernels before 5.7. Either run as root (and set `user` to drop
 it once the captures are open, see [Dropping root](#dropping-root)), or grant the capability once:
 
 ```sh
@@ -124,11 +127,11 @@ sudo setcap cap_net_raw=eip /path/to/netflector
 
 #### macOS
 
-Capture and injection use BPF (`/dev/bpf*`); the DIAL proxy's connect uses `IP_BOUND_IF`, which needs
-no extra privilege. BPF devices are owned by `root:wheel` with mode `0600` on a default install, so out
-of the box netflector must run as root. To run unprivileged, install Wireshark's `ChmodBPF` helper.
-It creates an `access_bpf` group, adds the current user to it, and re-applies the right permissions to
-`/dev/bpf*` on every boot:
+Capture and injection use BPF (`/dev/bpf*`). The DIAL and WSD proxies pin their connections with
+`IP_BOUND_IF`, which needs no extra privilege. BPF devices are owned by `root:wheel` with mode `0600`
+on a default install, so out of the box netflector must run as root. To run unprivileged, install
+Wireshark's `ChmodBPF` helper. It creates an `access_bpf` group, adds the current user to it, and
+re-applies the right permissions to `/dev/bpf*` on every boot:
 
 ```sh
 open "/Applications/Wireshark.app/Contents/Resources/Extras/Install ChmodBPF.pkg"
@@ -139,10 +142,10 @@ Log out and back in after installing for the group membership to take effect.
 #### FreeBSD
 
 Capture and injection use BPF (`/dev/bpf*`), like macOS. FreeBSD has no `IP_BOUND_IF`, so before
-each DIAL connect the proxy looks up the route to the device and refuses one that leaves by another
-interface; that needs no privilege. BPF devices are root-only by default, so out of the box netflector must run as root. To run
-unprivileged, grant a group read/write on `/dev/bpf*` with a devfs ruleset (`/etc/devfs.rules` +
-`devfs_system_ruleset` in `/etc/rc.conf`) and add the user to that group. Or start it as root with
+each connect to a device the DIAL and WSD proxies look up the route to it and refuse one that leaves
+by another interface. That needs no privilege. BPF devices are root-only by default, so out of the box
+netflector must run as root. To run unprivileged, grant a group read/write on `/dev/bpf*` with a devfs
+ruleset (`/etc/devfs.rules` + `devfs_system_ruleset` in `/etc/rc.conf`) and add the user to that group. Or start it as root with
 `user` set: it drops to that account once its captures are open and can open no new one. The ones
 it holds can still be re-attached to any interface without privilege (netflector does so itself
 when an interface is recreated), so a compromised process can capture and inject on any interface
@@ -304,6 +307,7 @@ mdns_services = ["_ipp._tcp"]    # optional; DNS-SD service types to reflect (se
 ssdp      = true                 # optional; enable SSDP reflection (default false)
 dial      = true                 # optional; enable the DIAL app proxy (requires ssdp; IPv4-only; default false)
 wsd       = true                 # optional; enable WS-Discovery reflection (default false)
+wsd_proxy = true                 # optional, default false. Proxy computers found over WSD so Windows Explorer lists them. Needs wsd and IPv4
 wol_ports = [7, 9]               # optional; WoL UDP ports (default [7, 9]); only valid when wol = true
 address_family = "default"       # optional; default | dual | ipv4 | ipv6 (default "default")
 bidirectional = false            # optional; also relay every enabled protocol target -> source (default false)
@@ -317,7 +321,8 @@ enabled protocol, all sharing the entry's interfaces, MAC selection, and `addres
 specific devices (set `macs`) or a whole network (omit it). Apart from peers and relay groups, no IP
 addresses appear in the config.
 `dial` is not a separate reflector; it augments the entry's SSDP reflector with the DIAL application
-proxy (so it requires `ssdp`; see [DIAL](#dial)).
+proxy (so it requires `ssdp`; see [DIAL](#dial)). `wsd_proxy` does the same for the WSD reflector
+(see [WSD proxy](#wsd-proxy)).
 
 Each protocol relays in a fixed direction (the table under [Per-protocol behavior](#per-protocol-behavior)):
 queries and searches source → target, responses and advertisements target → source. When both segments
@@ -336,7 +341,7 @@ then optional; with none, the environment is the whole configuration. Variables 
   becomes the entry's name (and thus its log label) unless a `NAME` parameter overrides it. It must
   differ from every `[reflectors.<key>]` in a configuration file, whatever `NAME` says.
 - `<PARAM>` is `NAME` or any field from the entry table above (`SOURCE_IF`, `TARGET_IF`,
-  `SOURCE_PEERS`, `TARGET_PEERS`, `MACS`, `WOL`, `MDNS`, `MDNS_SERVICES`, `SSDP`, `WSD`, `DIAL`, `WOL_PORTS`,
+  `SOURCE_PEERS`, `TARGET_PEERS`, `MACS`, `WOL`, `MDNS`, `MDNS_SERVICES`, `SSDP`, `WSD`, `DIAL`, `WSD_PROXY`, `WOL_PORTS`,
   `ADDRESS_FAMILY`, `BIDIRECTIONAL`, `UDP_PORTS`, `UDP_GROUPS`, `UDP_BROADCAST`), case-insensitive.
 
 The globals are `NETFLECTOR_LOG_LEVEL`, `NETFLECTOR_LOG_TARGET`, `NETFLECTOR_USER`,
@@ -460,7 +465,7 @@ It also survives an interface being destroyed and recreated (a fresh kernel iden
 reconnect or a bridge/VLAN rebuild). Lifecycle events (backed by a periodic reconcile, so recovery
 never depends on one notification surviving) detect that the name's kernel identity moved. The
 interface is then bound again as a whole: captures re-bound in place, addresses re-resolved, then its
-multicast groups re-joined, while its DIAL proxies are evicted to re-mint on the next
+multicast groups re-joined, while its DIAL and WSD proxies are evicted to re-mint on the next
 advertisement. While the name resolves to nothing the interface is parked (sends drop quietly, as on
 an address loss) and resumes when the name returns (`interface <name>: returned as ifindex B`, or
 `recreated (ifindex A -> B)` when the replacement appeared within one event batch). A bind that
@@ -478,6 +483,7 @@ Every configured interface must exist when netflector starts.
 | SSDP | 1900 | `239.255.255.250` / `ff02::c` + `ff05::c` | M-SEARCH source→target, NOTIFY target→source |
 | DIAL | 1900 + ephemeral TCP | (uses SSDP discovery) | terminating HTTP reverse proxy (IPv4 only) |
 | WSD | 3702 | `239.255.255.250` / `ff02::c` | Probe/Resolve source→target, Hello/Bye target→source |
+| WSD proxy | 3702 + ephemeral TCP | (uses WSD discovery) | terminating HTTP reverse proxy (IPv4 only) |
 | UDP relay | `udp_ports` | `udp_groups`, plus broadcasts if `udp_broadcast` | everything source→target, unchanged |
 
 WoL matching requires the magic-packet sequence (six `0xFF` bytes followed by the target MAC repeated 16
@@ -488,8 +494,9 @@ netflector's own address, is re-emitted to the target segment's directed broadca
 limited broadcast. mDNS responses include unsolicited announcements (so they flow
 target→source too); mDNS/SSDP/WSD datagrams are re-emitted verbatim to the same group (mDNS at hop
 limit 255, SSDP at 2, WSD at 1), except an mDNS response trimmed by
-[`mdns_services`](#the-mdns_services-field) or stripped of unreachable addresses (below), and an SSDP
-message whose `LOCATION` the [DIAL](#dial) proxy rewrote.
+[`mdns_services`](#the-mdns_services-field) or stripped of unreachable addresses (below), an SSDP
+message whose `LOCATION` the [DIAL](#dial) proxy rewrote, and a WSD message whose `XAddrs` the
+[WSD proxy](#wsd-proxy) rewrote.
 A site-local SSDP group (`ff05::c`) is sourced from a routable address when the interface has one. With
 only a link-local address it is sourced from that, which still reaches the attached segment but will
 not cross a router.
@@ -504,10 +511,10 @@ response whose A/AAAA records, an SSDP advertisement or search reply whose `LOCA
 message whose `XAddrs` name only such addresses. Unreachable means link-local (`169.254.0.0/16`,
 `fe80::/10`), valid only on the link it came from, or an address that never names a device at all:
 loopback, unspecified (`0.0.0.0`, `::`), multicast, broadcast (`255.255.255.255`). One usable
-address among them lets the message through. A `LOCATION` the DIAL proxy rewrote is exempt: it names
-netflector's own listener on the egress interface, reachable from that link even when the
-interface's address is itself link-local. The DIAL proxy itself refuses to proxy a device whose
-`LOCATION` or `Application-URL` names a never-a-device address or an address of this host.
+address among them lets the message through. A `LOCATION` or `XAddrs` a proxy rewrote is exempt: it
+names netflector's own listener on the egress interface, reachable from that link even when the
+interface's address is itself link-local. The proxies themselves refuse to proxy a device whose
+`LOCATION`, `Application-URL` or `XAddrs` names a never-a-device address or an address of this host.
 Suppressed messages count as `dropped` and log at debug level.
 
 An mDNS response with a usable address goes out without its unreachable A/AAAA records: offered a
@@ -543,9 +550,10 @@ below.
 WSD (WS-Discovery) works the same way but on port 3702 with SOAP messages instead of HTTPU: `Hello` /
 `Bye` announcements are relayed target→source, and a client's `Probe` / `Resolve` is relayed
 source→target with the device's unicast `ProbeMatches` / `ResolveMatches` proxied back through a
-per-searcher session, the same machinery as SSDP's `M-SEARCH`, with no DIAL layer. It shares SSDP's
-IPv4 group but uses only the link-local IPv6 scope (`ff02::c`), and covers ONVIF NVR↔camera and Windows
-device/printer discovery across segments.
+per-searcher session, the same machinery as SSDP's `M-SEARCH`. It shares SSDP's IPv4 group but uses
+only the link-local IPv6 scope (`ff02::c`), and covers ONVIF NVR↔camera and Windows device/printer
+discovery across segments. Windows Explorer needs the [WSD proxy](#wsd-proxy) to list a device from
+another subnet.
 
 ### DIAL
 
@@ -575,6 +583,38 @@ address); an `ipv6`-only entry with `dial = true` is rejected at startup. It is 
 every cap and timeout is a fixed constant. The proxy degrades benignly: a `LOCATION`/`Application-URL`
 netflector can't rewrite (an `https` URL, a hostname instead of an IPv4 literal, an address of this
 host, a listener cap/bind failure) is forwarded unchanged and logged, leaving on-subnet discovery unaffected.
+
+### WSD proxy
+
+Windows Explorer's Network view doesn't show a WSD device whose address (its `XAddrs`) is on another
+subnet. A Samba host running wsdd on the other segment sends a `Hello` that reaches the PC, but the
+host never appears in the Network view. With `wsd_proxy = true` on a WSD entry, netflector replaces
+that address with one of its own on the client's subnet, and Explorer lists the host.
+
+It works like the [DIAL](#dial) proxy, with one listener per device instead of two. Only computers
+are proxied: messages whose `Types` include `pub:Computer`, as wsdd and Windows send. wsdd's `Hello`
+lists no `Types` and crosses unchanged, but Windows resolves the host and gets the proxy's address
+from the reply. A printer's or camera's `XAddrs` usually names its web interface or API, which the
+proxy would open to `source_if`, so their messages are relayed unchanged.
+
+In every `Hello`, `ProbeMatches` and `ResolveMatches` from a computer going from target to source,
+netflector takes each `http://` URI in `XAddrs` that has an IPv4 address and points it at a listener
+of its own on `source_if`. Windows fetches the computer's metadata from that listener, and netflector
+passes the request on to the computer from its address on `target_if`. It rewrites the request's
+`Host` to the computer and leaves the body alone. `https` URIs, hostnames and IPv6 addresses stay as
+they are. A proxy is dropped 30 minutes after the last message naming its computer. WSD and DIAL
+proxies have separate limits. The listeners need the same firewall rule as DIAL's.
+
+Opening a Samba host from the Network view doesn't go through the proxy. Explorer reads the computer
+name from the device's metadata and connects over SMB (TCP 445) to whatever address that name
+resolves to. So the name has to resolve from `source_if`'s segment, usually through DNS. LLMNR and
+NetBIOS lookups don't leave their own segment, and netflector relays neither. If a host shows up but
+won't open ("network path not found"), its name most likely doesn't resolve.
+
+`wsd_proxy = true` requires `wsd` and works over IPv4 only. An entry that also sets
+`address_family = "ipv6"` is rejected at startup. When netflector can't proxy a computer, for example
+when no URI can be rewritten or the proxy limit is reached, it relays the message unchanged and logs
+why.
 
 ### UDP relay
 
@@ -685,16 +725,17 @@ segment is trusted with what that segment may send. The relay directions in
 their mirror image:
 
 - Hosts on `target_if` answer for the other side: mDNS responses, SSDP `NOTIFY`s, WSD `Hello`s,
-  SSDP and WSD search replies, and the `LOCATION`s the [DIAL](#dial) proxy follows. An mDNS response
+  SSDP and WSD search replies, and the `LOCATION`s and `XAddrs` the [DIAL](#dial) and
+  [WSD](#wsd-proxy) proxies follow. An mDNS response
   can claim any name, another host's `.local` hostname included, or withdraw one with a goodbye
   record (TTL 0). Address records name no service, so [`mdns_services`](#the-mdns_services-field)
   keeps them, and [`macs`](#the-macs-field) matches a source MAC the sender sets itself. Both lists
   choose what honest devices show; neither stops a hostile one.
 - Hosts on `source_if` only ask: their mDNS queries, SSDP and WSD searches and magic packets cross,
-  their answers, advertisements and `LOCATION`s do not. Two features go further. With `dial = true`,
-  the [DIAL](#dial) proxy forwards any request, whatever its method (`HEAD` aside) or path, to the
-  ports the device's `LOCATION` and `Application-URL` name, and the device sees it come from this
-  host's address on `target_if`. A device may serve more than DIAL on those ports. The
+  their answers, advertisements and `LOCATION`s do not. Two features go further. With `dial = true` or
+  `wsd_proxy = true`, the proxy forwards any request, whatever its method (`HEAD` aside) or path, to
+  the ports the device's `LOCATION`, `Application-URL` or `XAddrs` name, and the device sees it come
+  from this host's address on `target_if`. A device may serve more than DIAL or WSD on those ports. The
   [UDP relay](#udp-relay) copies whatever arrives on its ports with the source address as sent, and
   on Linux and FreeBSD its frame is injected below the host's IP firewall, so a host on `source_if`
   can send it with any source address, including that of another host on either segment or of this
@@ -705,7 +746,8 @@ holds the clients, and leave `bidirectional` off. Where it holds the devices, th
 cross: a name resolved from it is only as trustworthy as that segment. Where the protocol allows
 it, relay UDP one way, from the trusted segment to the less trusted one.
 
-The DIAL listeners need a firewall rule letting `source_if`'s clients in (see [DIAL](#dial)). Scope
+The DIAL and WSD proxy listeners need a firewall rule letting `source_if`'s clients in (see
+[DIAL](#dial)). Scope
 it to netflector's address on `source_if`, not every address of the host (on OPNsense, the
 interface's address rather than "This Firewall"): anything else listening on that address in the
 port range is reachable through it too.

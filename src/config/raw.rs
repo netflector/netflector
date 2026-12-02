@@ -62,6 +62,8 @@ pub(super) struct RawReflector {
     #[serde(default)]
     pub(super) wsd: bool,
     #[serde(default)]
+    pub(super) wsd_proxy: bool,
+    #[serde(default)]
     pub(super) bidirectional: bool,
     pub(super) udp_ports: Option<PortList>,
     pub(super) udp_groups: Option<GroupList>,

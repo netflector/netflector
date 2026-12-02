@@ -98,6 +98,14 @@ pub(crate) enum ConfigError {
     )]
     DialRequiresIpv4 { name: ReflectorName },
 
+    #[error("reflector \"{name}\" sets wsd_proxy but does not enable wsd")]
+    WsdProxyWithoutWsd { name: ReflectorName },
+
+    #[error(
+        "reflector \"{name}\" enables wsd_proxy but the address family has no IPv4 (the WSD proxy is IPv4-only)"
+    )]
+    WsdProxyRequiresIpv4 { name: ReflectorName },
+
     #[error(
         "environment tag \"{tag}\" is also a [reflectors] table in the configuration file; use another tag (NAME does not change it)"
     )]

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
+import pathlib
 
 CONFIGURED_MAC = "02:42:ac:11:00:09"
 # A second address in wol-mac's `macs` allow-set, to prove the list admits every member, not just the first.
@@ -235,6 +237,7 @@ SSDP_DIAL_MSEARCH_HEX = (
     .hex()
 )
 DIAL_CLIENT_SOURCE_PORT = 9013
+WSD_PROXY_CLIENT_SOURCE_PORT = 9015
 # --- WSD (WS-Discovery): SOAP-over-UDP. Groups 239.255.255.250 / ff02::c (shared with SSDP) on UDP
 # 3702 -- the port distinguishes it from SSDP. netflector classifies on the <Action> URI segment and
 # relays the bytes verbatim, so the receiver expects exactly what was sent. Real ONVIF-style envelopes
@@ -426,6 +429,42 @@ WSD_PROBEMATCHES_FRAGMENTED_HEX = _wsd_mfp_message(
     "<d:ProbeMatches><d:ProbeMatch>{match}</d:ProbeMatch></d:ProbeMatches>",
 )
 WSD_HELLO_FRAGMENTED_HEX = _wsd_mfp_message("Hello", "hello-mfp-0001", "<d:Hello>{match}</d:Hello>")
+
+
+def wsd_capture_hex(name: str) -> str:
+    return (pathlib.Path(__file__).resolve().parent.parent / "testdata" / "wsd" / name).read_bytes().hex()
+
+
+@dataclasses.dataclass(frozen=True)
+class WsdHost:
+    # A captured host the wsd-device probe replays. None: the host sends no such message.
+    hello: str | None
+    probe_matches: str | None
+    resolve_matches: str | None
+    get_response: str
+
+
+WSD_HOSTS = {
+    "wsdd": WsdHost(
+        hello=wsd_capture_hex("computer-wsdd-0.9-hello.xml"),
+        probe_matches=wsd_capture_hex("computer-wsdd-0.9-probematches.xml"),
+        resolve_matches=wsd_capture_hex("computer-wsdd-0.9-resolvematches.xml"),
+        get_response=wsd_capture_hex("computer-wsdd-0.9-getresponse.http"),
+    ),
+    "wsdd2": WsdHost(
+        hello=wsd_capture_hex("computer-wsdd2-1.8.7-hello.xml"),
+        probe_matches=wsd_capture_hex("computer-wsdd2-1.8.7-probematches.xml"),
+        resolve_matches=wsd_capture_hex("computer-wsdd2-1.8.7-resolvematches.xml"),
+        get_response=wsd_capture_hex("computer-wsdd2-1.8.7-getresponse.http"),
+    ),
+    # Only its Hello is captured, so it serves wsdd's metadata.
+    "windows": WsdHost(
+        hello=wsd_capture_hex("computer-windows10-vm-hello.xml"),
+        probe_matches=None,
+        resolve_matches=None,
+        get_response=wsd_capture_hex("computer-wsdd-0.9-getresponse.http"),
+    ),
+}
 RELAY_PORT = 9003
 RELAY_ONE_WAY_PORT = 9004
 RELAY_UNLISTED_PORT = 9005

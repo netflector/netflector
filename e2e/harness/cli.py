@@ -17,6 +17,7 @@ from cases.models import (
     RoundTripCase,
     SearchRecreateCase,
     TestCase,
+    WsdProxyCase,
 )
 
 from fixtures import CONFIGURED_MAC, magic_packet_hex
@@ -40,7 +41,7 @@ def build_netflector_image(image: str, target: str | None = None) -> None:
 
 def select_cases(case_names: list[str]) -> list[
         TestCase | RoundTripCase | SearchRecreateCase | DialCase | DialAddressChangeCase
-        | AddressChangeCase | RecreateCase | DialRecreateCase | AnswerCase]:
+        | AddressChangeCase | RecreateCase | DialRecreateCase | AnswerCase | WsdProxyCase]:
     if not case_names:
         return ALL_CASES
 

@@ -46,7 +46,7 @@ fn minimal_reflector_uses_defaults() {
     assert_eq!(r.address_family, AddressFamily::Default);
     assert!(r.wol.is_none());
     assert!(r.ssdp.is_none());
-    assert!(!r.wsd);
+    assert!(r.wsd.is_none());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn wsd_reflector_parses() {
     )
     .unwrap();
     let r = &cfg.reflectors[0];
-    assert!(r.wsd);
+    assert_eq!(r.wsd, Some(Wsd { proxy: false }));
     assert!(r.mdns.is_none());
     assert!(r.wol.is_none());
     assert!(r.ssdp.is_none());
@@ -810,6 +810,49 @@ fn dial_requires_ipv4() {
             address_family = "ipv6"
         "#;
     assert!(matches!(err(text), ConfigError::DialRequiresIpv4 { .. }));
+}
+
+#[test]
+fn wsd_proxy_parses() {
+    let cfg = from_toml(
+        r#"
+            [reflectors.nas]
+            source_if = "lan"
+            target_if = "servers"
+            wsd = true
+            wsd_proxy = true
+            "#,
+    )
+    .unwrap();
+    assert_eq!(cfg.reflectors[0].wsd, Some(Wsd { proxy: true }));
+}
+
+#[test]
+fn wsd_proxy_without_wsd() {
+    let text = r#"
+            [reflectors.x]
+            source_if = "a"
+            target_if = "b"
+            ssdp = true
+            wsd_proxy = true
+        "#;
+    assert!(matches!(err(text), ConfigError::WsdProxyWithoutWsd { .. }));
+}
+
+#[test]
+fn wsd_proxy_requires_ipv4() {
+    let text = r#"
+            [reflectors.x]
+            source_if = "a"
+            target_if = "b"
+            wsd = true
+            wsd_proxy = true
+            address_family = "ipv6"
+        "#;
+    assert!(matches!(
+        err(text),
+        ConfigError::WsdProxyRequiresIpv4 { .. }
+    ));
 }
 
 #[test]

@@ -67,6 +67,11 @@ pub(crate) struct Ssdp {
     pub(crate) dial: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Wsd {
+    pub(crate) proxy: bool,
+}
+
 /// One reflector: bridges `source_if` → `target_if` for the enabled protocols.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reflector {
@@ -84,7 +89,7 @@ pub(crate) struct Reflector {
     pub(crate) wol: Option<Wol>,
     pub(crate) mdns: Option<Mdns>,
     pub(crate) ssdp: Option<Ssdp>,
-    pub(crate) wsd: bool,
+    pub(crate) wsd: Option<Wsd>,
     pub(crate) bidirectional: bool,
     pub(crate) udp: Option<UdpRelay>,
 }
@@ -120,6 +125,24 @@ fn check_peers(raw: &RawReflector, name: &ReflectorName) -> Result<(), ConfigErr
     Ok(())
 }
 
+/// `dial` and `wsd_proxy` need their discovery protocol, and IPv4: the proxy is IPv4-only.
+fn check_proxies(raw: &RawReflector, name: &ReflectorName) -> Result<(), ConfigError> {
+    let name = name.clone();
+    if raw.dial && !raw.ssdp {
+        return Err(ConfigError::DialWithoutSsdp { name });
+    }
+    if raw.dial && !raw.address_family.uses_ipv4() {
+        return Err(ConfigError::DialRequiresIpv4 { name });
+    }
+    if raw.wsd_proxy && !raw.wsd {
+        return Err(ConfigError::WsdProxyWithoutWsd { name });
+    }
+    if raw.wsd_proxy && !raw.address_family.uses_ipv4() {
+        return Err(ConfigError::WsdProxyRequiresIpv4 { name });
+    }
+    Ok(())
+}
+
 impl TryFrom<(String, RawReflector)> for Reflector {
     type Error = ConfigError;
 
@@ -130,6 +153,7 @@ impl TryFrom<(String, RawReflector)> for Reflector {
                 .map_err(|_| ConfigError::EmptyReflectorName { key: key.clone() })?,
         };
         check_peers(&raw, &name)?;
+        check_proxies(&raw, &name)?;
 
         let source_if = raw.source_if;
         let target_if = raw.target_if;
@@ -180,22 +204,10 @@ impl TryFrom<(String, RawReflector)> for Reflector {
         if raw.macs.is_some() && !raw.wol && !raw.mdns && !raw.ssdp && !raw.wsd {
             return Err(ConfigError::MacsUnused { name });
         }
-        if raw.dial && !raw.ssdp {
-            return Err(ConfigError::DialWithoutSsdp { name });
-        }
 
         let wol = if raw.wol {
             let ports = raw.wol_ports.unwrap_or_else(Wol::default_ports);
             Some(Wol { ports })
-        } else {
-            None
-        };
-
-        let ssdp = if raw.ssdp {
-            if raw.dial && !raw.address_family.uses_ipv4() {
-                return Err(ConfigError::DialRequiresIpv4 { name });
-            }
-            Some(Ssdp { dial: raw.dial })
         } else {
             None
         };
@@ -212,8 +224,10 @@ impl TryFrom<(String, RawReflector)> for Reflector {
             mdns: raw.mdns.then_some(Mdns {
                 services: raw.mdns_services,
             }),
-            ssdp,
-            wsd: raw.wsd,
+            ssdp: raw.ssdp.then_some(Ssdp { dial: raw.dial }),
+            wsd: raw.wsd.then_some(Wsd {
+                proxy: raw.wsd_proxy,
+            }),
             bidirectional: raw.bidirectional,
             udp,
         };
@@ -427,8 +441,12 @@ fn protocol_list(reflector: &Reflector) -> String {
             "ssdp".to_owned()
         });
     }
-    if reflector.wsd {
-        protocols.push("wsd".to_owned());
+    if let Some(wsd) = &reflector.wsd {
+        protocols.push(if wsd.proxy {
+            "wsd+proxy".to_owned()
+        } else {
+            "wsd".to_owned()
+        });
     }
     if let Some(udp) = &reflector.udp {
         let ports: Vec<String> = udp.ports.iter().map(ToString::to_string).collect();

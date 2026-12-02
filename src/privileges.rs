@@ -76,40 +76,40 @@ impl Switch {
     }
 }
 
-/// What the switch decided about DIAL's interface pin.
+/// What the switch decided about the proxy's interface pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DialPin {
-    /// No DIAL entry, or a platform whose pin needs no capability.
-    NoDial,
+pub(crate) enum ProxyPin {
+    /// No proxying entry, or a platform whose pin needs no capability.
+    NoProxy,
     /// This kernel pins without `CAP_NET_RAW`.
     #[cfg(target_os = "linux")]
     Unprivileged,
     /// `CAP_NET_RAW` kept: the pin needs it, or that could not be told.
     #[cfg(target_os = "linux")]
     KeptNetRaw,
-    /// The pin needs `CAP_NET_RAW` and the process lacks it, so DIAL connections fail.
+    /// The pin needs `CAP_NET_RAW` and the process lacks it, so proxied connections fail.
     #[cfg(target_os = "linux")]
     NotHeld,
 }
 
-impl DialPin {
+impl ProxyPin {
     /// How the startup line ends: what the switch kept, and why.
     pub(crate) fn describe(self) -> &'static str {
         #[cfg(target_os = "linux")]
         match self {
             Self::KeptNetRaw => {
-                ", keeping only CAP_NET_RAW, to pin DIAL connections to their interface"
+                ", keeping only CAP_NET_RAW, to pin proxied connections to their interface"
             }
             Self::Unprivileged => {
-                ", with no capabilities: this kernel pins DIAL connections to their interface \
+                ", with no capabilities: this kernel pins proxied connections to their interface \
                  without CAP_NET_RAW"
             }
-            Self::NotHeld | Self::NoDial => ", with no capabilities",
+            Self::NotHeld | Self::NoProxy => ", with no capabilities",
         }
 
         #[cfg(not(target_os = "linux"))]
         match self {
-            Self::NoDial => "",
+            Self::NoProxy => "",
         }
     }
 }
@@ -118,7 +118,7 @@ impl DialPin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Outcome {
     pub(crate) switch: Switch,
-    pub(crate) dial_pin: DialPin,
+    pub(crate) proxy_pin: ProxyPin,
 }
 
 /// The numeric identity `run_as` names. A named user brings its primary group unless the setting
@@ -153,19 +153,19 @@ pub(crate) fn resolve(run_as: &RunAs) -> Result<Credentials, PrivilegeError> {
 }
 
 /// Run as `credentials` from here on, then check that root can't come back. On Linux, keep
-/// `CAP_NET_RAW` only if `dial` (a DIAL entry's target interface) can't be pinned without it.
+/// `CAP_NET_RAW` only if `pinned` (a proxying entry's target interface) can't be pinned without it.
 ///
 /// # Errors
 /// [`PrivilegeError`] if the switch is refused or does not take.
 pub(crate) fn drop_to(
     credentials: Credentials,
-    dial: Option<&InterfaceName>,
+    pinned: Option<&InterfaceName>,
 ) -> Result<Outcome, PrivilegeError> {
     let effective = effective_ids();
     let switch = if effective.uid == 0 {
         // While still root: the permitted set is kept across the uid change.
         #[cfg(target_os = "linux")]
-        caps::narrow_for_switch(dial.is_some())?;
+        caps::narrow_for_switch(pinned.is_some())?;
         switch_to(credentials)?;
         Switch::Dropped
     } else if effective == credentials && real_ids() == credentials {
@@ -174,11 +174,11 @@ pub(crate) fn drop_to(
         return Err(PrivilegeError::NotRoot(effective.uid));
     };
     #[cfg(target_os = "linux")]
-    let dial_pin = caps::settle(dial)?;
+    let proxy_pin = caps::settle(pinned)?;
     #[cfg(not(target_os = "linux"))]
-    let dial_pin = {
-        let _ = dial;
-        DialPin::NoDial
+    let proxy_pin = {
+        let _ = pinned;
+        ProxyPin::NoProxy
     };
     #[cfg(any(target_os = "freebsd", target_os = "linux"))]
     {
@@ -190,7 +190,7 @@ pub(crate) fn drop_to(
     if effective_ids() != credentials || real_ids() != credentials || root_regainable() {
         return Err(PrivilegeError::StillPrivileged);
     }
-    Ok(Outcome { switch, dial_pin })
+    Ok(Outcome { switch, proxy_pin })
 }
 
 /// Whether either id can go back to 0, checked both ways as OpenSSH's `permanently_set_uid` does.
@@ -427,7 +427,7 @@ mod tests {
                 drop_to(TARGET, None).unwrap(),
                 Outcome {
                     switch: Switch::Dropped,
-                    dial_pin: DialPin::NoDial,
+                    proxy_pin: ProxyPin::NoProxy,
                 }
             );
             assert_eq!((effective_ids(), real_ids()), (TARGET, TARGET));
@@ -532,7 +532,7 @@ mod tests {
             drop_to(own, None).unwrap(),
             Outcome {
                 switch: Switch::AlreadyThatAccount,
-                dial_pin: DialPin::NoDial,
+                proxy_pin: ProxyPin::NoProxy,
             }
         );
         let other = Credentials {

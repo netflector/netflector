@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from cases.models import TestCase
+from cases.models import RoundTripCase, TestCase, WsdProxyCase
 from fixtures import (
     SSDP_MSEARCH_HEX,
     WSD_BYE_HEX,
@@ -12,6 +12,7 @@ from fixtures import (
     WSD_HELLO_MIXED_XADDRS_HEX,
     WSD_PORT,
     WSD_PROBE_HEX,
+    wsd_capture_hex,
 )
 
 WSD_CASES = [
@@ -161,5 +162,90 @@ WSD_CASES = [
         send_payload_hex=SSDP_MSEARCH_HEX,
         group=WSD_GROUP_V4,
         direction="reverse",
+    ),
+]
+
+
+# A captured host's XAddrs reaches the client pointing at netflector, and a metadata Get through it
+# reaches the host from netflector's target-side address with Host rewritten. wsdd's ProbeMatches
+# and wsdd2's Hello name no XAddrs, so their client resolves.
+WSD_PROXY_CASES = [
+    WsdProxyCase(name="wsd_proxy_wsdd_probe_roundtrip", host="wsdd"),
+    WsdProxyCase(name="wsd_proxy_wsdd2_probe_roundtrip", host="wsdd2"),
+    WsdProxyCase(name="wsd_proxy_wsdd2_hello_roundtrip", host="wsdd2", passive=True),
+    WsdProxyCase(name="wsd_proxy_windows_hello_roundtrip", host="windows", passive=True),
+    # The mirrored pair, as in DIAL_CASES: without the echo drop each side proxies the other's re-emit.
+    WsdProxyCase(
+        name="wsd_proxy_wsdd_probe_roundtrip_mirrored",
+        host="wsdd",
+        config="config-wsd-proxy-mirrored.toml",
+        expect_echoed=True,
+    ),
+    WsdProxyCase(
+        name="wsd_proxy_windows_hello_roundtrip_mirrored",
+        host="windows",
+        passive=True,
+        config="config-wsd-proxy-mirrored.toml",
+        expect_echoed=True,
+    ),
+    # The second leg: client on the target, host on the source.
+    WsdProxyCase(
+        name="bidirectional_wsd_proxy_wsdd_probe_roundtrip_from_target",
+        host="wsdd",
+        config="config-wsd-proxy-mirrored.toml",
+        expect_echoed=True,
+        direction="reverse",
+    ),
+    WsdProxyCase(
+        name="bidirectional_wsd_proxy_windows_hello_roundtrip_from_target",
+        host="windows",
+        passive=True,
+        config="config-wsd-proxy-mirrored.toml",
+        expect_echoed=True,
+        direction="reverse",
+    ),
+]
+
+
+def _unchanged_announcement(name: str, capture: str) -> TestCase:
+    return TestCase(
+        name=name,
+        config="config-wsd-proxy.toml",
+        send_port=WSD_PORT,
+        receive_port=WSD_PORT,
+        expect_mac=None,
+        timeout_seconds=5.0,
+        send_payload_hex=wsd_capture_hex(capture),
+        expect_payload_hex=wsd_capture_hex(capture),
+        group=WSD_GROUP_V4,
+        direction="reverse",
+    )
+
+
+def _unchanged_reply(name: str, capture: str) -> RoundTripCase:
+    return RoundTripCase(
+        name=name,
+        family=4,
+        group=WSD_GROUP_V4,
+        port=WSD_PORT,
+        probe_hex=WSD_PROBE_HEX,
+        reply_hex=wsd_capture_hex(capture),
+        config="config-wsd-proxy.toml",
+        evict_log="evicted WSD session",
+    )
+
+
+# Real messages the proxy leaves alone, each with a routable http XAddrs: wsdd's Hello lists no Types,
+# and cameras and printers aren't computers.
+WSD_PROXY_UNCHANGED_CASES = [
+    _unchanged_announcement("wsd_proxy_relays_wsdd_hello_unchanged", "computer-wsdd-0.9-hello.xml"),
+    _unchanged_announcement("wsd_proxy_relays_camera_hello_unchanged", "camera-foscam-fi9821w-hello.xml"),
+    _unchanged_reply(
+        "wsd_proxy_relays_camera_probematches_unchanged",
+        "camera-hikvision-ds-2cd2432f-iw-probematches.xml",
+    ),
+    _unchanged_reply(
+        "wsd_proxy_relays_printer_probematches_unchanged",
+        "printer-brother-mfc-l3740cdw-probematches.xml",
     ),
 ]

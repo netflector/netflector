@@ -14,6 +14,7 @@ from cases.models import (
     RoundTripCase,
     SearchRecreateCase,
     TestCase,
+    WsdProxyCase,
 )
 
 from harness.environment import Environment
@@ -29,6 +30,7 @@ from harness.scenarios.discovery import (
     SearchRecreateRunner,
 )
 from harness.scenarios.lifecycle import AddressChangeRunner, RecreateRunner
+from harness.scenarios.wsd import WsdProxyRunner
 
 
 class Scenario(Protocol):
@@ -45,7 +47,8 @@ def make_runner(
     | AddressChangeCase
     | RecreateCase
     | DialRecreateCase
-    | AnswerCase,
+    | AnswerCase
+    | WsdProxyCase,
 ) -> Scenario:
     if isinstance(case, AnswerCase):
         return AnswerRunner(env, case)
@@ -59,6 +62,8 @@ def make_runner(
         return DialAddressChangeRunner(env, case)
     if isinstance(case, DialCase):
         return DialRunner(env, case)
+    if isinstance(case, WsdProxyCase):
+        return WsdProxyRunner(env, case)
     if isinstance(case, RecreateCase):
         return RecreateRunner(env, case)
     if isinstance(case, AddressChangeCase):

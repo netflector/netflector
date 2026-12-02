@@ -1,6 +1,7 @@
 //! Registry of minted device proxies, one per device, shared by every path that rewrites an
 //! advertised address to one.
 
+use std::fmt;
 use std::net::SocketAddrV4;
 use std::time::Instant;
 
@@ -9,15 +10,34 @@ use crate::reactor::{HandlerKey, Reactor};
 
 use super::CaptureKey;
 
-/// Daemon-wide cap on minted proxies. At the cap a new device's address is reflected unchanged
-/// rather than evicting a live proxy. Not per device: the endpoint comes from the advertisement
-/// itself, so an attacker names a fresh address per mint.
-const MAX_PROXIES: usize = 64;
+/// Cap on minted proxies of one kind, so one protocol's devices can't crowd out another's. At the
+/// cap a new device's address is reflected unchanged rather than evicting a live proxy. Not per
+/// device: the endpoint comes from the advertisement itself, so an attacker names a fresh address
+/// per mint.
+const MAX_PROXIES_PER_KIND: usize = 64;
+
+/// The protocol whose advertisement named the device. A DIAL proxy also fronts the REST endpoint the
+/// device's description names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ProxyKind {
+    Dial,
+    Wsd,
+}
+
+impl fmt::Display for ProxyKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Dial => "dial",
+            Self::Wsd => "wsd",
+        })
+    }
+}
 
 /// The target is in the key: two pairs sharing a source both see one endpoint when their target
 /// segments overlap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ProxyKey {
+    pub(crate) kind: ProxyKind,
     pub(crate) source: CaptureKey,
     pub(crate) target: CaptureKey,
     pub(crate) endpoint: SocketAddrV4,
@@ -61,14 +81,22 @@ impl ProxyRegistry {
             return Some(entry.listener);
         }
         if self.proxies.remove(&key).is_some() {
-            log::trace!("dial: pruning the stale proxy entry for {}", key.endpoint);
+            log::trace!(
+                "{}: pruning the stale proxy entry for {}",
+                key.kind,
+                key.endpoint
+            );
         }
         None
     }
 
-    pub(crate) fn has_capacity(&mut self, reactor: &Reactor) -> bool {
+    pub(crate) fn has_capacity(&mut self, kind: ProxyKind, reactor: &Reactor) -> bool {
         self.proxies.retain(|_, p| reactor.is_registered(p.handler));
-        self.proxies.len() < MAX_PROXIES
+        self.proxies
+            .iter()
+            .filter(|(key, _)| key.kind == kind)
+            .count()
+            < MAX_PROXIES_PER_KIND
     }
 
     pub(crate) fn insert(
@@ -101,10 +129,15 @@ impl ProxyRegistry {
         self.proxies.retain(|key, p| {
             if evict(key, p) {
                 match reactor.unregister(p.handler) {
-                    Ok(_) => log::debug!("dial: evicted the proxy for {} {reason}", key.endpoint),
+                    Ok(_) => log::debug!(
+                        "{}: evicted the proxy for {} {reason}",
+                        key.kind,
+                        key.endpoint
+                    ),
                     Err(e) => {
                         log::warn!(
-                            "dial: evicting the proxy for {} {reason} failed: {e}",
+                            "{}: evicting the proxy for {} {reason} failed: {e}",
+                            key.kind,
                             key.endpoint
                         );
                     }
@@ -165,6 +198,7 @@ mod tests {
 
     fn key(s: u32, t: u32, e: SocketAddrV4) -> ProxyKey {
         ProxyKey {
+            kind: ProxyKind::Dial,
             source: CaptureKey(s),
             target: CaptureKey(t),
             endpoint: e,
@@ -230,8 +264,13 @@ mod tests {
         );
     }
 
-    /// Insert a live proxy per index in `which`, each with its own endpoint.
-    fn fill(registry: &mut ProxyRegistry, reactor: &mut Reactor, which: std::ops::Range<usize>) {
+    /// Insert a live `kind` proxy per index in `which`, each with its own endpoint.
+    fn fill(
+        registry: &mut ProxyRegistry,
+        reactor: &mut Reactor,
+        kind: ProxyKind,
+        which: std::ops::Range<usize>,
+    ) {
         let grace = Instant::now() + Duration::from_mins(1);
         for i in which {
             let hk = reactor.register(Box::new(NoopHandler));
@@ -239,7 +278,15 @@ mod tests {
                 std::net::Ipv4Addr::new(10, 0, 0, u8::try_from(i).unwrap()),
                 8008,
             );
-            registry.insert(key(0, 1, ep), hk, ep, grace);
+            registry.insert(
+                ProxyKey {
+                    kind,
+                    ..key(0, 1, ep)
+                },
+                hk,
+                ep,
+                grace,
+            );
         }
     }
 
@@ -248,12 +295,38 @@ mod tests {
     fn the_cap_refuses_a_further_mint() {
         let mut reactor = Reactor::new().unwrap();
         let mut registry = ProxyRegistry::new();
-        fill(&mut registry, &mut reactor, 0..MAX_PROXIES - 1);
-        assert!(registry.has_capacity(&reactor));
+        let dial = ProxyKind::Dial;
+        fill(
+            &mut registry,
+            &mut reactor,
+            dial,
+            0..MAX_PROXIES_PER_KIND - 1,
+        );
+        assert!(registry.has_capacity(dial, &reactor));
 
-        fill(&mut registry, &mut reactor, MAX_PROXIES - 1..MAX_PROXIES);
-        assert_eq!(registry.proxy_count(), MAX_PROXIES);
-        assert!(!registry.has_capacity(&reactor));
+        fill(
+            &mut registry,
+            &mut reactor,
+            dial,
+            MAX_PROXIES_PER_KIND - 1..MAX_PROXIES_PER_KIND,
+        );
+        assert_eq!(registry.proxy_count(), MAX_PROXIES_PER_KIND);
+        assert!(!registry.has_capacity(dial, &reactor));
+    }
+
+    #[test]
+    #[cfg_attr(all(miri, not(target_os = "linux")), ignore = "needs a real kqueue")]
+    fn one_kind_at_its_cap_leaves_the_other_room() {
+        let mut reactor = Reactor::new().unwrap();
+        let mut registry = ProxyRegistry::new();
+        fill(
+            &mut registry,
+            &mut reactor,
+            ProxyKind::Wsd,
+            0..MAX_PROXIES_PER_KIND,
+        );
+        assert!(!registry.has_capacity(ProxyKind::Wsd, &reactor));
+        assert!(registry.has_capacity(ProxyKind::Dial, &reactor));
     }
 
     #[test]
@@ -261,14 +334,15 @@ mod tests {
     fn capacity_prunes_evicted_entries_before_checking() {
         let mut reactor = Reactor::new().unwrap();
         let mut registry = ProxyRegistry::new();
-        fill(&mut registry, &mut reactor, 0..MAX_PROXIES);
-        assert!(!registry.has_capacity(&reactor));
+        let dial = ProxyKind::Dial;
+        fill(&mut registry, &mut reactor, dial, 0..MAX_PROXIES_PER_KIND);
+        assert!(!registry.has_capacity(dial, &reactor));
 
         reactor.unregister(registry.handler_keys()[0]).unwrap();
-        assert!(registry.has_capacity(&reactor));
+        assert!(registry.has_capacity(dial, &reactor));
         assert_eq!(
             registry.proxy_count(),
-            MAX_PROXIES - 1,
+            MAX_PROXIES_PER_KIND - 1,
             "the dead entry is gone, not merely skipped"
         );
     }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing"
+            xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"
+            xmlns:dn="http://www.onvif.org/ver10/network/wsdl"
+            xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+  <s:Header>
+    <a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Hello</a:Action>
+    <a:MessageID>uuid:0edc26cf-edc0-1a90-dcc3-fcec5db1db79</a:MessageID>
+    <a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>
+    <d:AppSequence InstanceId="1077004800" MessageNumber="23"/>
+  </s:Header>
+  <s:Body>
+    <d:Hello>
+      <a:EndpointReference>
+        <a:Address>uuid:wsdiscovery_NetworkCamera-00005E005305</a:Address>
+      </a:EndpointReference>
+      <d:Types>dn:NetworkVideoTransmitter</d:Types>
+      <d:Scopes> onvif://www.onvif.org/type/video_encoder onvif://www.onvif.org/type/audio_encoder onvif://www.onvif.org/Profile/Streaming onvif://www.onvif.org/hardware/ICA-HM101 onvif://www.onvif.org/name/PLANETICA-HM101 onvif://www.onvif.org/location/ </d:Scopes>
+      <d:XAddrs>http://10.147.2.129/onvif/device_service</d:XAddrs>
+      <d:MetadataVersion>1</d:MetadataVersion>
+    </d:Hello>
+  </s:Body>
+</s:Envelope>

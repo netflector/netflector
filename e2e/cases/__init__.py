@@ -16,11 +16,12 @@ from cases.models import (
     RoundTripCase,
     SearchRecreateCase,
     TestCase,
+    WsdProxyCase,
 )
 from cases.ssdp import SSDP_CASES
 from cases.udp import PEERS_CASES, RELAY_CASES
 from cases.wol import TEST_CASES
-from cases.wsd import WSD_CASES
+from cases.wsd import WSD_CASES, WSD_PROXY_CASES, WSD_PROXY_UNCHANGED_CASES
 
 ALL_CASES: list[
     TestCase
@@ -32,6 +33,7 @@ ALL_CASES: list[
     | RecreateCase
     | DialRecreateCase
     | AnswerCase
+    | WsdProxyCase
 ] = [
     *TEST_CASES,
     *MDNS_CASES,
@@ -47,4 +49,6 @@ ALL_CASES: list[
     *ADDRESS_CHANGE_CASES,
     *RECREATE_CASES,
     *DIAL_RECREATE_CASES,
+    *WSD_PROXY_CASES,
+    *WSD_PROXY_UNCHANGED_CASES,
 ]

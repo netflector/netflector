@@ -4,7 +4,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::dispatch::ProxyRegistry;
+use crate::dispatch::{ProxyKind, ProxyRegistry};
 use crate::logging::{WARN_WINDOW, log_rate};
 use crate::net::ssdp::dial::{
     dial_location_value, is_dial_service_message, parse_cache_control_max_age,
@@ -51,6 +51,7 @@ pub(crate) fn rewrite_location(
         registry,
         reactor,
         placement,
+        ProxyKind::Dial,
         location.endpoint,
         Instant::now() + max_age,
     ) else {
@@ -79,7 +80,7 @@ mod tests {
     use std::thread::sleep;
 
     use super::*;
-    use crate::dispatch::{CaptureKey, ProxyKey};
+    use crate::dispatch::{CaptureKey, ProxyKey, ProxyKind};
     use crate::net::is_never_a_peer;
 
     /// A DIAL advertisement whose `LOCATION` names device endpoint `10.0.0.5:8008`, `max-age=1800`.
@@ -93,6 +94,7 @@ mod tests {
     /// The key `rewrite_advert`'s proxy is recorded under.
     fn advert_key(endpoint: SocketAddrV4) -> ProxyKey {
         ProxyKey {
+            kind: ProxyKind::Dial,
             source: advert_source(),
             target: advert_target(),
             endpoint,

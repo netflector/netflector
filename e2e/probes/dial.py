@@ -10,31 +10,10 @@ import sys
 import threading
 import time
 
-from probes.sockets import bind_reporting_conflict, join_group
+from probes.http import http_request, url_authority
+from probes.sockets import bind_reporting_conflict, join_group, own_address
 
 DIAL_SERVICE_TYPE = "urn:dial-multiscreen-org:service:dial:1"
-
-
-def _own_address(interface: str, family: int) -> str:
-    # This container's address on the interface facing netflector -- the address netflector's
-    # egress-pinned upstream connect() lands on, and the host we advertise in LOCATION / Application-URL.
-    # A dummy connect + getsockname resolves it without parsing `ip addr`. The DIAL device is single-homed
-    # (target network only), so the route -- and hence the source address -- is unambiguous.
-    fam = socket.AF_INET6 if family == 6 else socket.AF_INET
-    with socket.socket(fam, socket.SOCK_DGRAM) as probe:
-        if family == 6:
-            probe.connect(("ff02::1", 9, 0, socket.if_nametoindex(interface)))
-        else:
-            # FreeBSD 15 refuses a broadcast connect (ENETUNREACH, SO_BROADCAST or not), so pin the
-            # interface like the v6 branch and connect to the multicast group instead; that needs no
-            # route at all (the vnet-jail case) and works the same on Linux.
-            mreqn = struct.pack(
-                "@4s4si", socket.inet_aton("0.0.0.0"), b"\x00\x00\x00\x00",
-                socket.if_nametoindex(interface),
-            )
-            probe.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, mreqn)
-            probe.connect(("239.255.255.250", 9))
-        return probe.getsockname()[0]
 
 
 def dial_device(args: argparse.Namespace) -> int:
@@ -43,7 +22,7 @@ def dial_device(args: argparse.Namespace) -> int:
     # record the peer address of every accepted HTTP connection: with the device single-homed on the
     # target network, the only client that can reach these endpoints is netflector's upstream connect,
     # so the recorded peer must be netflector's target_if address (run.py asserts this).
-    own = _own_address(args.interface, args.family)
+    own = own_address(args.interface, args.family)
     peers: set[str] = set()
     host_errors: list[str] = []
     state_lock = threading.Lock()
@@ -204,53 +183,6 @@ def dial_device(args: argparse.Namespace) -> int:
     return 0
 
 
-def _http_request(host, port, method, path, family, body=b""):
-    fam = socket.AF_INET6 if family == 6 else socket.AF_INET
-    with socket.socket(fam, socket.SOCK_STREAM) as sock:
-        sock.settimeout(8.0)
-        sock.connect((host, port) if family == 4 else (host, port, 0, 0))
-        req = (f"{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
-               f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
-        sock.sendall(req)
-        # Read the full header block first.
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = sock.recv(4096)
-            if not chunk:
-                break
-            buf += chunk
-        if b"\r\n\r\n" not in buf:
-            raise ConnectionError("no complete HTTP response (upstream aborted)")
-        head, _, rest = buf.partition(b"\r\n\r\n")
-        lines = head.decode("latin-1").split("\r\n")
-        status = int(lines[0].split(" ")[1])
-        headers = {}
-        for line in lines[1:]:
-            key, _, value = line.partition(":")
-            headers[key.strip().lower()] = value.strip()
-        # Read the body per its framing rather than waiting for the connection close: netflector
-        # defers the client-side close to its eviction timer, so an EOF-driven read would block on that.
-        if headers.get("transfer-encoding", "").lower() == "chunked":
-            while not rest.endswith(b"0\r\n\r\n"):
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                rest += chunk
-        elif "content-length" in headers:
-            need = int(headers["content-length"])
-            while len(rest) < need:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                rest += chunk
-    return status, headers, rest
-
-
-def _authority(url: str) -> str:
-    # Strip scheme + path: http://host:port/p -> host:port (IPv6 literals keep their brackets).
-    return url.split("://", 1)[1].split("/", 1)[0]
-
-
 def _dial_discover(args):
     # Return the (netflector-rewritten) SSDP response carrying the device LOCATION, or None on timeout. Active
     # discovery sends an M-SEARCH and reads the unicast 200 OK; passive discovery joins the group and waits
@@ -319,15 +251,15 @@ def dial_client(args: argparse.Namespace) -> int:
     if location is None:
         print("dial-client: 200 OK had no LOCATION", file=sys.stderr, flush=True)
         return 1
-    loc_host = _authority(location).rsplit(":", 1)[0]
+    loc_host = url_authority(location).rsplit(":", 1)[0]
     if loc_host != refl:
         print(f"dial-client: LOCATION host {loc_host!r} is not the netflector authority {refl!r} "
               f"(rewrite missing); full LOCATION {location!r}", file=sys.stderr, flush=True)
         return 1
-    if device in _authority(location):
+    if device in url_authority(location):
         print(f"dial-client: LOCATION still names the device {device!r}: {location!r}", file=sys.stderr, flush=True)
         return 1
-    desc_host, _, desc_port_s = _authority(location).rpartition(":")
+    desc_host, _, desc_port_s = url_authority(location).rpartition(":")
     desc_port = int(desc_port_s)
     desc_path = "/" + location.split("://", 1)[1].split("/", 1)[1]
     print(f"dial-client: LOCATION rewritten to netflector authority {desc_host}:{desc_port}", flush=True)
@@ -339,7 +271,7 @@ def dial_client(args: argparse.Namespace) -> int:
         # separates the prompt close from that stall.
         start = time.monotonic()
         try:
-            _http_request(desc_host, desc_port, "GET", desc_path, args.family)
+            http_request(desc_host, desc_port, "GET", desc_path, args.family)
         except Exception as exc:  # noqa: BLE001 - any failure (refused / reset / EOF / timeout) is the point
             elapsed = time.monotonic() - start
             if elapsed > 2.0:
@@ -353,7 +285,7 @@ def dial_client(args: argparse.Namespace) -> int:
               file=sys.stderr, flush=True)
         return 1
 
-    status, headers, _ = _http_request(desc_host, desc_port, "GET", desc_path, args.family)
+    status, headers, _ = http_request(desc_host, desc_port, "GET", desc_path, args.family)
     if status != 200:
         print(f"dial-client: GET description -> {status}", file=sys.stderr, flush=True)
         return 1
@@ -361,17 +293,17 @@ def dial_client(args: argparse.Namespace) -> int:
     if app_url is None:
         print("dial-client: description had no Application-URL", file=sys.stderr, flush=True)
         return 1
-    app_host = _authority(app_url).rsplit(":", 1)[0]
-    if app_host != refl or device in _authority(app_url):
+    app_host = url_authority(app_url).rsplit(":", 1)[0]
+    if app_host != refl or device in url_authority(app_url):
         print(f"dial-client: Application-URL {app_url!r} not rewritten to netflector authority {refl!r}",
               file=sys.stderr, flush=True)
         return 1
-    rest_host, _, rest_port_s = _authority(app_url).rpartition(":")
+    rest_host, _, rest_port_s = url_authority(app_url).rpartition(":")
     rest_port = int(rest_port_s)
     apps_path = "/" + app_url.split("://", 1)[1].split("/", 1)[1]
     print(f"dial-client: Application-URL rewritten to {rest_host}:{rest_port}", flush=True)
 
-    status, headers, _ = _http_request(rest_host, rest_port, "POST", f"{apps_path}/YouTube", args.family,
+    status, headers, _ = http_request(rest_host, rest_port, "POST", f"{apps_path}/YouTube", args.family,
                                        body=b"pairingCode=e2e")
     if status != 201:
         print(f"dial-client: launch POST -> {status} (expected 201)", file=sys.stderr, flush=True)
@@ -380,15 +312,15 @@ def dial_client(args: argparse.Namespace) -> int:
     if run_loc is None:
         print("dial-client: 201 had no LOCATION", file=sys.stderr, flush=True)
         return 1
-    run_host = _authority(run_loc).rsplit(":", 1)[0]
-    if run_host != refl or device in _authority(run_loc):
+    run_host = url_authority(run_loc).rsplit(":", 1)[0]
+    if run_host != refl or device in url_authority(run_loc):
         print(f"dial-client: 201 LOCATION {run_loc!r} not rewritten to netflector authority {refl!r}",
               file=sys.stderr, flush=True)
         return 1
-    print(f"dial-client: 201 LOCATION rewritten to {_authority(run_loc)}", flush=True)
+    print(f"dial-client: 201 LOCATION rewritten to {url_authority(run_loc)}", flush=True)
 
     run_path = "/" + run_loc.split("://", 1)[1].split("/", 1)[1]
-    status, _, _ = _http_request(rest_host, rest_port, "DELETE", run_path, args.family)
+    status, _, _ = http_request(rest_host, rest_port, "DELETE", run_path, args.family)
     if status not in (200, 204):
         print(f"dial-client: stop DELETE -> {status}", file=sys.stderr, flush=True)
         return 1
