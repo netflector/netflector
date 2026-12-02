@@ -11,6 +11,7 @@ use std::net::SocketAddrV4;
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
+use crate::dispatch::ProxyKind;
 use crate::logging::{WARN_WINDOW, log_rate};
 use crate::net::http::framing::{HttpFraming, Kind, RewritePolicy};
 use crate::net::stream_buffer::StreamBuffer;
@@ -77,6 +78,7 @@ enum Forwarded {
 /// One `Direction` resolved against a connection, built once per event so the forward/drain paths
 /// never re-pick a side.
 struct DirectionContext<'a> {
+    kind: ProxyKind,
     from: &'a TcpSocket,
     from_reg: Option<RegKey>,
     to: &'a TcpSocket,
@@ -96,7 +98,8 @@ impl DirectionContext<'_> {
             log_rate!(
                 log::Level::Warn,
                 WARN_WINDOW,
-                "dial: receive buffer full of an unframable message; closing"
+                "{}: receive buffer full of an unframable message; closing",
+                self.kind
             );
             return Forwarded::Failed;
         }
@@ -105,7 +108,7 @@ impl DirectionContext<'_> {
             Ok(IoStatus::Ready(n)) => n,
             Ok(IoStatus::WouldBlock) => return Forwarded::Open,
             Err(e) => {
-                log::debug!("dial: recv failed: {e}");
+                log::debug!("{}: recv failed: {e}", self.kind);
                 return Forwarded::Failed;
             }
         };
@@ -114,7 +117,7 @@ impl DirectionContext<'_> {
             let framed = match self.flow.framer.feed(self.flow.recv.pending()) {
                 Ok(framed) => framed,
                 Err(e) => {
-                    log::debug!("dial: framing error: {e:?}");
+                    log::debug!("{}: framing error: {e:?}", self.kind);
                     return Forwarded::Failed;
                 }
             };
@@ -128,6 +131,7 @@ impl DirectionContext<'_> {
             }
             let consumed = framed.consumed;
             if send_framed(
+                self.kind,
                 self.to,
                 &mut self.flow.send,
                 framed.header,
@@ -153,7 +157,8 @@ impl DirectionContext<'_> {
             log_rate!(
                 log::Level::Warn,
                 WARN_WINDOW,
-                "dial: disarming the half-closed source failed; closing"
+                "{}: disarming the half-closed source failed; closing",
+                self.kind
             );
             return Outcome::Close;
         }
@@ -191,7 +196,7 @@ impl DirectionContext<'_> {
             }
             Ok(IoStatus::WouldBlock) => Outcome::Keep,
             Err(e) => {
-                log::debug!("dial: draining send to peer failed: {e}");
+                log::debug!("{}: draining send to peer failed: {e}", self.kind);
                 Outcome::Close
             }
         }
@@ -210,7 +215,8 @@ impl DirectionContext<'_> {
             log_rate!(
                 log::Level::Warn,
                 WARN_WINDOW,
-                "dial: updating write interest failed; closing"
+                "{}: updating write interest failed; closing",
+                self.kind
             );
             return Outcome::Close;
         }
@@ -223,6 +229,7 @@ impl DirectionContext<'_> {
 /// [`peer_gone`](Self::peer_gone) takes the hung-up side's; [`forward`](Self::forward) reads that
 /// `None` as "both peers gone".
 pub(super) struct Connection {
+    kind: ProxyKind,
     client: TcpSocket,
     client_reg: Option<RegKey>,
     device: TcpSocket,
@@ -237,10 +244,11 @@ pub(super) struct Connection {
 
 impl Connection {
     pub(super) fn new(
+        kind: ProxyKind,
         client: TcpSocket,
         device: TcpSocket,
         device_endpoint: SocketAddrV4,
-        rest_listener: SocketAddrV4,
+        rest_listener: Option<SocketAddrV4>,
         own_listener: SocketAddrV4,
     ) -> Self {
         let c2u_rewrite = RewritePolicy {
@@ -250,10 +258,11 @@ impl Connection {
         };
         let u2c_rewrite = RewritePolicy {
             host: None,
-            application_url: Some(rest_listener),
+            application_url: rest_listener,
             location: Some(own_listener),
         };
         Self {
+            kind,
             client,
             client_reg: None,
             device,
@@ -318,7 +327,7 @@ impl Connection {
     fn finish_device_connect(&mut self) -> Outcome {
         match self.device.finish_connect() {
             Ok(()) => {
-                log::debug!("dial: connected to {}", self.device_endpoint);
+                log::debug!("{}: connected to {}", self.kind, self.device_endpoint);
                 self.deadline = Instant::now() + IDLE_TIMEOUT;
                 Outcome::Keep
             }
@@ -326,7 +335,8 @@ impl Connection {
                 log_rate!(
                     log::Level::Warn,
                     WARN_WINDOW,
-                    "dial: device connect to {} failed: {e}",
+                    "{}: device connect to {} failed: {e}",
+                    self.kind,
                     self.device_endpoint
                 );
                 Outcome::Close
@@ -337,6 +347,7 @@ impl Connection {
     fn context(&mut self, direction: Direction) -> DirectionContext<'_> {
         match direction {
             Direction::ClientToDevice => DirectionContext {
+                kind: self.kind,
                 from: &self.client,
                 from_reg: self.client_reg,
                 to: &self.device,
@@ -346,6 +357,7 @@ impl Connection {
                 deadline: &mut self.deadline,
             },
             Direction::DeviceToClient => DirectionContext {
+                kind: self.kind,
                 from: &self.device,
                 from_reg: self.device_reg,
                 to: &self.client,
@@ -373,7 +385,8 @@ impl Connection {
     /// every wait.
     fn peer_gone(&mut self, direction: Direction, reactor: &mut Reactor) -> Outcome {
         log::debug!(
-            "dial: {} hung up on the connection to {}",
+            "{}: {} hung up on the connection to {}",
+            self.kind,
             match direction {
                 Direction::ClientToDevice => "client",
                 Direction::DeviceToClient => "device",
@@ -412,7 +425,8 @@ impl Connection {
             log_rate!(
                 log::Level::Warn,
                 WARN_WINDOW,
-                "dial: winding down a hung-up peer failed; closing"
+                "{}: winding down a hung-up peer failed; closing",
+                self.kind
             );
             return Outcome::Close;
         }
@@ -468,6 +482,7 @@ impl Connection {
 /// A backlog or a pending connect buffers the whole message, to preserve order; otherwise one
 /// scatter-gather write, and only the unsent tail is buffered.
 fn send_framed(
+    kind: ProxyKind,
     to: &TcpSocket,
     to_send: &mut StreamBuffer,
     header: &[u8],
@@ -475,14 +490,14 @@ fn send_framed(
     deadline: &mut Instant,
 ) -> Outcome {
     if !to_send.is_empty() || to.is_connecting() {
-        return buffer_tail(to_send, header, body);
+        return buffer_tail(kind, to_send, header, body);
     }
     let total = header.len() + body.len();
     let sent = match to.send_vectored(&[io::IoSlice::new(header), io::IoSlice::new(body)]) {
         Ok(IoStatus::Ready(n)) => n,
         Ok(IoStatus::WouldBlock) => 0,
         Err(e) => {
-            log::debug!("dial: send to peer failed: {e}");
+            log::debug!("{kind}: send to peer failed: {e}");
             return Outcome::Close;
         }
     };
@@ -493,15 +508,15 @@ fn send_framed(
         return Outcome::Keep;
     }
     let (header_tail, body_tail) = split_remainder(header, body, sent);
-    buffer_tail(to_send, header_tail, body_tail)
+    buffer_tail(kind, to_send, header_tail, body_tail)
 }
 
-fn buffer_tail(to_send: &mut StreamBuffer, header: &[u8], body: &[u8]) -> Outcome {
+fn buffer_tail(kind: ProxyKind, to_send: &mut StreamBuffer, header: &[u8], body: &[u8]) -> Outcome {
     if to_send.append(header).is_err() || to_send.append(body).is_err() {
         log_rate!(
             log::Level::Warn,
             WARN_WINDOW,
-            "dial: send buffer overflow; closing"
+            "{kind}: send buffer overflow; closing"
         );
         return Outcome::Close;
     }

@@ -1,5 +1,5 @@
 //! netflector: reflects link-local service traffic (Wake-on-LAN, mDNS, SSDP, WS-Discovery,
-//! and an optional DIAL proxy) between two network interfaces, and can relay any other UDP
+//! with optional DIAL and WSD proxies) between two network interfaces, and can relay any other UDP
 //! protocol unchanged. The binary is a thin shim over [`run`].
 
 mod capture;
@@ -153,21 +153,24 @@ fn reflect(path: Option<&Path>, join_groups: bool) -> Result<()> {
     Ok(())
 }
 
-/// Switch to the `user` account and log how it went. Any DIAL entry's target interface will do for
-/// the probe: the kernel's rule is the same for every interface.
+/// Switch to the `user` account and log how it went. Any proxying entry's target interface will do
+/// for the probe: the kernel's rule is the same for every interface.
 fn drop_privileges(credentials: privileges::Credentials, config: &Config) -> Result<()> {
-    let dial = config
+    let pinned = config
         .reflectors
         .iter()
-        .find(|reflector| reflector.ssdp.is_some_and(|ssdp| ssdp.dial))
+        .find(|reflector| {
+            reflector.ssdp.is_some_and(|ssdp| ssdp.dial)
+                || reflector.wsd.is_some_and(|wsd| wsd.proxy)
+        })
         .map(|reflector| &reflector.target_if);
-    let outcome = privileges::drop_to(credentials, dial)?;
+    let outcome = privileges::drop_to(credentials, pinned)?;
     log::info!(
         "{} as uid {} gid {}{}",
         outcome.switch.describe(),
         credentials.uid,
         credentials.gid,
-        outcome.dial_pin.describe()
+        outcome.proxy_pin.describe()
     );
     Ok(())
 }

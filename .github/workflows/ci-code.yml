@@ -151,7 +151,7 @@ jobs:
       - name: Run the e2e suite in the VM
         run: |
           ci/freebsd-vm.sh run 'mkdir -p /root/netflector'
-          ci/freebsd-vm.sh push e2e target/${{ matrix.arch.triple }}/release/netflector /root/netflector/
+          ci/freebsd-vm.sh push e2e testdata target/${{ matrix.arch.triple }}/release/netflector /root/netflector/
           ci/freebsd-vm.sh run 'cd /root/netflector && python3 e2e/run.py --backend native --binary ./netflector ${{ (matrix.os == 15 && matrix.arch.name == 'amd64' && matrix.linkage.name == 'static') && '--user netflector' || '' }}'
       - name: VM console log
         if: always()

@@ -5,6 +5,7 @@ import argparse
 from probes.dial import dial_client, dial_device
 from probes.sockets import parse_payload_hex
 from probes.udp import receive, respond, search, send
+from probes.wsd import wsd_client, wsd_device
 
 
 def main() -> int:
@@ -100,6 +101,41 @@ def main() -> int:
     client_parser.add_argument("--device-authority", required=True,
                                help="device's true target-side host, asserted absent from the rewrites")
     client_parser.set_defaults(func=dial_client)
+
+    wsd_device_parser = subparsers.add_parser(
+        "wsd-device", help="replay a captured WSD host: its Hello, its matches and its metadata endpoint")
+    wsd_device_parser.add_argument("--port", required=True, type=int, help="WSD UDP port to bind (3702)")
+    wsd_device_parser.add_argument("--join-group", required=True, help="WSD multicast group to join")
+    wsd_device_parser.add_argument("--interface", required=True, help="interface facing netflector")
+    wsd_device_parser.add_argument("--timeout", required=True, type=float, help="seconds to await a search")
+    wsd_device_parser.add_argument("--serve-seconds", required=True, type=float,
+                                   help="seconds to keep the metadata endpoint up after answering discovery")
+    wsd_device_parser.add_argument("--hello", action="store_true",
+                                   help="passive discovery: announce periodic Hellos instead of awaiting a Probe")
+    wsd_device_parser.add_argument("--hello-hex", type=parse_payload_hex, help="captured Hello")
+    wsd_device_parser.add_argument("--probematches-hex", type=parse_payload_hex,
+                                   help="captured ProbeMatches, the answer to a Probe")
+    wsd_device_parser.add_argument("--resolvematches-hex", type=parse_payload_hex,
+                                   help="captured ResolveMatches, the answer to a Resolve")
+    wsd_device_parser.add_argument("--getresponse-hex", required=True, type=parse_payload_hex,
+                                   help="captured HTTP response to a metadata Get, sent as is")
+    wsd_device_parser.set_defaults(func=wsd_device)
+
+    wsd_client_parser = subparsers.add_parser(
+        "wsd-client", help="discover a WSD device through netflector and fetch its metadata via XAddrs")
+    wsd_client_parser.add_argument("--source-port", required=True, type=int, help="Probe and Resolve source port")
+    wsd_client_parser.add_argument("--port", required=True, type=int, help="WSD destination/group port (3702)")
+    wsd_client_parser.add_argument("--address", required=True, help="WSD multicast group")
+    wsd_client_parser.add_argument("--interface", required=True, help="egress interface for multicast")
+    wsd_client_parser.add_argument("--payload-hex", type=parse_payload_hex, help="Probe payload (active only)")
+    wsd_client_parser.add_argument("--timeout", required=True, type=float, help="seconds to await discovery")
+    wsd_client_parser.add_argument("--passive", action="store_true",
+                                   help="passive discovery: listen for a Hello instead of sending a Probe")
+    wsd_client_parser.add_argument("--netflector-authority", required=True,
+                                   help="netflector source_if address the XAddrs must name")
+    wsd_client_parser.add_argument("--device-authority", required=True,
+                                   help="device's true address, asserted absent from the XAddrs")
+    wsd_client_parser.set_defaults(func=wsd_client)
 
     args = parser.parse_args()
     return args.func(args)

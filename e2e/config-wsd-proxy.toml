@@ -1,0 +1,8 @@
+log_level = "debug"
+
+# A single WSD entry with the proxy, so the device's ProbeMatches is relayed exactly once.
+[reflectors.nas]
+source_if = "nf_source"
+target_if = "nf_target"
+wsd = true
+wsd_proxy = true

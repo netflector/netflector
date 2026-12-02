@@ -1,5 +1,5 @@
 //! Linux capabilities around the account switch: none survive it but `CAP_NET_RAW`, and that only
-//! where this kernel needs it to pin DIAL connections to their interface.
+//! where this kernel needs it to pin proxied connections to their interface.
 //!
 //! `SO_BINDTODEVICE` needs `CAP_NET_RAW` before Linux 5.7 (c427bfec18f2). Vendors backport, so the
 //! switch tries the pin rather than reading the kernel version.
@@ -10,7 +10,7 @@
 use std::io;
 use std::os::fd::AsRawFd;
 
-use super::{DialPin, PrivilegeError};
+use super::{PrivilegeError, ProxyPin};
 use crate::interface::InterfaceName;
 
 const CAP_SETGID: u32 = 6;
@@ -84,19 +84,19 @@ struct Data {
 enum Pin {
     /// The pin works without `CAP_NET_RAW`: Linux 5.7 or later, or a backport.
     Unprivileged,
-    /// The kernel refused it (`EPERM`): DIAL needs `CAP_NET_RAW` here.
+    /// The kernel refused it (`EPERM`): the pin needs `CAP_NET_RAW` here.
     NeedsNetRaw,
     /// The probe itself failed; the answer is unknown.
     Unknown(io::Error),
 }
 
 /// While still root: keep only `CAP_SETUID` and `CAP_SETGID` for the switch ([`settle`] drops
-/// them), plus `CAP_NET_RAW` when DIAL may need it, and carry them across the uid change.
+/// them), plus `CAP_NET_RAW` when the proxy's pin may need it, and carry them across the uid change.
 ///
 /// # Errors
 /// [`PrivilegeError::Withheld`] if the process lacks `CAP_SETUID` or `CAP_SETGID`, or
 /// [`PrivilegeError::Drop`] naming the call that failed.
-pub(super) fn narrow_for_switch(dial: bool) -> Result<(), PrivilegeError> {
+pub(super) fn narrow_for_switch(pin: bool) -> Result<(), PrivilegeError> {
     let held = get()?.permitted;
     for (capability, name) in [(CAP_SETUID, "CAP_SETUID"), (CAP_SETGID, "CAP_SETGID")] {
         if !held.contains(CapSet::of(capability)) {
@@ -104,7 +104,7 @@ pub(super) fn narrow_for_switch(dial: bool) -> Result<(), PrivilegeError> {
         }
     }
     let mut wanted = CapSet::of(CAP_SETUID).with(CapSet::of(CAP_SETGID));
-    if dial {
+    if pin {
         wanted = wanted.with(CapSet::of(CAP_NET_RAW));
     }
     set(Sets::only(wanted.within(held)))?;
@@ -117,7 +117,7 @@ pub(super) fn narrow_for_switch(dial: bool) -> Result<(), PrivilegeError> {
 /// # Errors
 /// [`PrivilegeError::Drop`] naming the call that failed, or
 /// [`PrivilegeError::CapabilitiesSurvived`] if the sets read back other than chosen.
-pub(super) fn settle(dial: Option<&InterfaceName>) -> Result<DialPin, PrivilegeError> {
+pub(super) fn settle(pinned: Option<&InterfaceName>) -> Result<ProxyPin, PrivilegeError> {
     let held = get()?.permitted;
     // Nothing in effect, so the probe's pin succeeds only if it needs no capability.
     set(Sets {
@@ -125,21 +125,21 @@ pub(super) fn settle(dial: Option<&InterfaceName>) -> Result<DialPin, PrivilegeE
         permitted: held,
         inheritable: CapSet::EMPTY,
     })?;
-    let pin = dial.map(probe);
+    let pin = pinned.map(probe);
     let decision = decide(pin.as_ref(), held);
     if let Some(Pin::Unknown(e)) = &pin {
         log::warn!(
-            "cannot tell whether DIAL's interface pin needs CAP_NET_RAW on this kernel ({e}); \
+            "cannot tell whether the proxy's interface pin needs CAP_NET_RAW on this kernel ({e}); \
              treating it as needed"
         );
     }
-    if decision == DialPin::NotHeld {
+    if decision == ProxyPin::NotHeld {
         log::warn!(
-            "DIAL's interface pin needs CAP_NET_RAW here and the process does not hold it: DIAL \
-             connections will fail"
+            "the proxy's interface pin needs CAP_NET_RAW here and the process does not hold it: \
+             proxied connections will fail"
         );
     }
-    let keep = if decision == DialPin::KeptNetRaw {
+    let keep = if decision == ProxyPin::KeptNetRaw {
         CapSet::of(CAP_NET_RAW)
     } else {
         CapSet::EMPTY
@@ -153,18 +153,18 @@ pub(super) fn settle(dial: Option<&InterfaceName>) -> Result<DialPin, PrivilegeE
 }
 
 /// Keep `CAP_NET_RAW` where the pin needs it or that could not be told, and only if `held`.
-fn decide(pin: Option<&Pin>, held: CapSet) -> DialPin {
+fn decide(pin: Option<&Pin>, held: CapSet) -> ProxyPin {
     match pin {
-        None => DialPin::NoDial,
-        Some(Pin::Unprivileged) => DialPin::Unprivileged,
+        None => ProxyPin::NoProxy,
+        Some(Pin::Unprivileged) => ProxyPin::Unprivileged,
         Some(Pin::NeedsNetRaw | Pin::Unknown(_)) if held.contains(CapSet::of(CAP_NET_RAW)) => {
-            DialPin::KeptNetRaw
+            ProxyPin::KeptNetRaw
         }
-        Some(Pin::NeedsNetRaw | Pin::Unknown(_)) => DialPin::NotHeld,
+        Some(Pin::NeedsNetRaw | Pin::Unknown(_)) => ProxyPin::NotHeld,
     }
 }
 
-/// Pin a fresh, unconnected TCP socket to `iface` the way DIAL pins each connection.
+/// Pin a fresh, unconnected TCP socket to `iface` the way the proxy pins each connection.
 fn probe(iface: &InterfaceName) -> Pin {
     let socket = match crate::sys::blocking_socket(libc::AF_INET, libc::SOCK_STREAM, 0) {
         Ok(socket) => socket,
@@ -252,21 +252,21 @@ mod tests {
     #[test]
     fn cap_net_raw_is_kept_only_where_the_pin_needs_it_and_it_is_held() {
         let held = CapSet::of(CAP_NET_RAW).with(CapSet::of(CAP_SETUID));
-        assert_eq!(decide(None, held), DialPin::NoDial);
+        assert_eq!(decide(None, held), ProxyPin::NoProxy);
         assert_eq!(
             decide(Some(&Pin::Unprivileged), held),
-            DialPin::Unprivileged
+            ProxyPin::Unprivileged
         );
-        assert_eq!(decide(Some(&Pin::NeedsNetRaw), held), DialPin::KeptNetRaw);
-        // An unknown answer keeps DIAL working.
+        assert_eq!(decide(Some(&Pin::NeedsNetRaw), held), ProxyPin::KeptNetRaw);
+        // An unknown answer keeps the proxy working.
         let unknown = Pin::Unknown(io::Error::from_raw_os_error(libc::ENODEV));
-        assert_eq!(decide(Some(&unknown), held), DialPin::KeptNetRaw);
+        assert_eq!(decide(Some(&unknown), held), ProxyPin::KeptNetRaw);
         // Nothing is kept that was not held, and that is reported, not hidden.
         assert_eq!(
             decide(Some(&Pin::NeedsNetRaw), CapSet::EMPTY),
-            DialPin::NotHeld
+            ProxyPin::NotHeld
         );
-        assert_eq!(decide(Some(&unknown), CapSet::EMPTY), DialPin::NotHeld);
+        assert_eq!(decide(Some(&unknown), CapSet::EMPTY), ProxyPin::NotHeld);
     }
 
     #[test]
@@ -304,7 +304,7 @@ mod tests {
         );
     }
 
-    /// A drop with DIAL on the loopback interface. `keep` fakes a kernel that refuses an
+    /// A drop with a proxy pinned to the loopback interface. `keep` fakes a kernel that refuses an
     /// unprivileged pin; `denied` runs without `CAP_SETUID`.
     fn drop_in_child(mode: &str) {
         match mode {
@@ -325,10 +325,10 @@ mod tests {
             outcome.unwrap(),
             Outcome {
                 switch: Switch::Dropped,
-                dial_pin: if keep {
-                    DialPin::KeptNetRaw
+                proxy_pin: if keep {
+                    ProxyPin::KeptNetRaw
                 } else {
-                    DialPin::Unprivileged
+                    ProxyPin::Unprivileged
                 },
             }
         );

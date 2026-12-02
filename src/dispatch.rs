@@ -20,7 +20,7 @@ mod pair_tests;
 pub(crate) use self::counters::{MessageType, Outcome};
 pub(crate) use self::datagram::DatagramSource;
 pub(crate) use self::multicast::{JoinError, Wanted, igmp_max_memberships_hint};
-pub(crate) use self::proxy_registry::{ProxyKey, ProxyRegistry};
+pub(crate) use self::proxy_registry::{ProxyKey, ProxyKind, ProxyRegistry};
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};

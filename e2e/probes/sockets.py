@@ -130,3 +130,25 @@ def drain_for_duplicate(sock: socket.socket, expected: bytes) -> int:
                 flush=True,
             )
             return 1
+
+
+def own_address(interface: str, family: int) -> str:
+    # This container's address on the interface facing netflector -- the address netflector's
+    # egress-pinned upstream connect() lands on, and the host a device advertises.
+    # A dummy connect + getsockname resolves it without parsing `ip addr`. The device is single-homed
+    # (target network only), so the route -- and hence the source address -- is unambiguous.
+    fam = socket.AF_INET6 if family == 6 else socket.AF_INET
+    with socket.socket(fam, socket.SOCK_DGRAM) as probe:
+        if family == 6:
+            probe.connect(("ff02::1", 9, 0, socket.if_nametoindex(interface)))
+        else:
+            # FreeBSD 15 refuses a broadcast connect (ENETUNREACH, SO_BROADCAST or not), so pin the
+            # interface like the v6 branch and connect to the multicast group instead; that needs no
+            # route at all (the vnet-jail case) and works the same on Linux.
+            mreqn = struct.pack(
+                "@4s4si", socket.inet_aton("0.0.0.0"), b"\x00\x00\x00\x00",
+                socket.if_nametoindex(interface),
+            )
+            probe.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, mreqn)
+            probe.connect(("239.255.255.250", 9))
+        return probe.getsockname()[0]

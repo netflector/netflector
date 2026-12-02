@@ -28,6 +28,7 @@ struct PartialReflector {
     ssdp: Option<bool>,
     dial: Option<bool>,
     wsd: Option<bool>,
+    wsd_proxy: Option<bool>,
     bidirectional: Option<bool>,
     wol_ports: Option<PortList>,
     udp_ports: Option<PortList>,
@@ -70,6 +71,7 @@ impl PartialReflector {
             "ssdp" => put(&mut self.ssdp, env_bool(value, var)?, param, var),
             "dial" => put(&mut self.dial, env_bool(value, var)?, param, var),
             "wsd" => put(&mut self.wsd, env_bool(value, var)?, param, var),
+            "wsd_proxy" => put(&mut self.wsd_proxy, env_bool(value, var)?, param, var),
             "bidirectional" => put(&mut self.bidirectional, env_bool(value, var)?, param, var),
             "udp_ports" => put(&mut self.udp_ports, env_value(value, var)?, param, var),
             "udp_groups" => put(&mut self.udp_groups, env_value(value, var)?, param, var),
@@ -101,6 +103,7 @@ impl PartialReflector {
             ssdp: self.ssdp.unwrap_or(false),
             dial: self.dial.unwrap_or(false),
             wsd: self.wsd.unwrap_or(false),
+            wsd_proxy: self.wsd_proxy.unwrap_or(false),
             bidirectional: self.bidirectional.unwrap_or(false),
             wol_ports: self.wol_ports,
             udp_ports: self.udp_ports,
@@ -237,7 +240,7 @@ fn env_bool(value: &str, var: &str) -> Result<bool, ConfigError> {
 mod tests {
     use crate::config::conflict::Protocol;
     use crate::config::error::{ParseValueError, RequiredField};
-    use crate::config::{Config, ConfigError, LogLevel, LogTarget};
+    use crate::config::{Config, ConfigError, LogLevel, LogTarget, Wsd};
 
     fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
@@ -360,7 +363,19 @@ mod tests {
             ("NETFLECTOR_CAMS_WSD", "true"),
         ])
         .unwrap();
-        assert!(cfg.reflectors[0].wsd);
+        assert_eq!(cfg.reflectors[0].wsd, Some(Wsd { proxy: false }));
+    }
+
+    #[test]
+    fn env_wsd_proxy_flag() {
+        let cfg = from_env(&[
+            ("NETFLECTOR_NAS_SOURCE_IF", "lan"),
+            ("NETFLECTOR_NAS_TARGET_IF", "servers"),
+            ("NETFLECTOR_NAS_WSD", "true"),
+            ("NETFLECTOR_NAS_WSD_PROXY", "true"),
+        ])
+        .unwrap();
+        assert_eq!(cfg.reflectors[0].wsd, Some(Wsd { proxy: true }));
     }
 
     #[test]

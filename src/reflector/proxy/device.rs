@@ -1,6 +1,6 @@
 //! The per-device proxy: a reactor [`Handler`] fronting one device's HTTP endpoints.
 //!
-//! [`DeviceProxy`] owns a description listener, a REST listener and a pool of live
+//! [`DeviceProxy`] owns a description listener, a DIAL device's REST listener and a pool of live
 //! [`Connection`]s. Its own eviction belongs to the
 //! [`ProxyRegistry`](crate::dispatch::ProxyRegistry); it only sweeps its connections past their
 //! connect/idle deadlines.
@@ -10,6 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::Instant;
 
+use crate::dispatch::ProxyKind;
 use crate::interface::{InterfaceName, host_v4_addrs};
 use crate::logging::{WARN_WINDOW, log_rate};
 use crate::net::is_never_a_peer;
@@ -55,6 +56,7 @@ impl fmt::Display for Listener {
 pub(super) struct DeviceProxy {
     /// Set by [`adopt_key`](Handler::adopt_key) at registration.
     key: Option<HandlerKey>,
+    kind: ProxyKind,
     /// The target-interface address device connections bind, so the device sees a same-segment
     /// peer. The bind picks the source address only; `target_iface` keeps the connection on that
     /// segment.
@@ -64,9 +66,9 @@ pub(super) struct DeviceProxy {
     target_iface: Option<InterfaceName>,
     desc: TcpSocket,
     desc_endpoint: SocketAddrV4,
-    /// Minted eagerly so its address exists to rewrite a description response's `Application-URL`
-    /// to.
-    rest: TcpSocket,
+    /// DIAL only. Minted eagerly so its address exists to rewrite a description response's
+    /// `Application-URL` to.
+    rest: Option<TcpSocket>,
     /// Learned from a description response's `Application-URL`; `None` until the first fetch.
     rest_endpoint: Option<SocketAddrV4>,
     conns: Arena<Connection>,
@@ -74,14 +76,16 @@ pub(super) struct DeviceProxy {
 
 impl DeviceProxy {
     pub(super) fn new(
+        kind: ProxyKind,
         target: Ipv4Addr,
         target_iface: Option<InterfaceName>,
         desc: TcpSocket,
         desc_endpoint: SocketAddrV4,
-        rest: TcpSocket,
+        rest: Option<TcpSocket>,
     ) -> Self {
         Self {
             key: None,
+            kind,
             target,
             target_iface,
             desc,
@@ -104,7 +108,10 @@ impl DeviceProxy {
     fn accept_client(&mut self, what: Listener, reactor: &mut Reactor) -> Option<TcpSocket> {
         let listener = match what {
             Listener::Description => &self.desc,
-            Listener::Rest => &self.rest,
+            Listener::Rest => self
+                .rest
+                .as_ref()
+                .expect("only a proxy with a REST listener sees its events"),
         };
         let client = match listener.accept() {
             Ok(Some(client)) => client,
@@ -113,8 +120,9 @@ impl DeviceProxy {
                 log_rate!(
                     log::Level::Error,
                     WARN_WINDOW,
-                    "dial: accept on the {what} listener failed: {e}; tearing the proxy down, \
+                    "{}: accept on the {what} listener failed: {e}; tearing the proxy down, \
                      {} is unproxied until it advertises again",
+                    self.kind,
                     self.desc_endpoint
                 );
                 reactor.unregister(self.own_key()).ok();
@@ -125,7 +133,8 @@ impl DeviceProxy {
             log_rate!(
                 log::Level::Warn,
                 WARN_WINDOW,
-                "dial: connection cap ({MAX_CONNECTIONS}) reached for {}; dropping new clients",
+                "{}: connection cap ({MAX_CONNECTIONS}) reached for {}; dropping new clients",
+                self.kind,
                 self.desc_endpoint
             );
             return None;
@@ -153,7 +162,12 @@ impl DeviceProxy {
             );
             return;
         };
-        self.start_connection(client, device, self.rest.local_addr(), reactor);
+        let own_listener = self
+            .rest
+            .as_ref()
+            .expect("accept_rest runs on the REST listener")
+            .local_addr();
+        self.start_connection(client, device, own_listener, reactor);
     }
 
     fn start_connection(
@@ -164,7 +178,7 @@ impl DeviceProxy {
         reactor: &mut Reactor,
     ) {
         let key = self.own_key();
-        let rest_listener = self.rest.local_addr();
+        let rest_listener = self.rest.as_ref().map(TcpSocket::local_addr);
         let confine = |fd| egress::confine(fd, device_endpoint, self.target_iface.as_ref());
         let device = match TcpSocket::connect(device_endpoint, self.target, confine) {
             Ok(device) => device,
@@ -172,7 +186,8 @@ impl DeviceProxy {
                 log_rate!(
                     log::Level::Warn,
                     WARN_WINDOW,
-                    "dial: connect to {device_endpoint} failed: {e}"
+                    "{}: connect to {device_endpoint} failed: {e}",
+                    self.kind
                 );
                 return;
             }
@@ -181,6 +196,7 @@ impl DeviceProxy {
         let device_fd = device.as_raw_fd();
         // Insert first: the arena key tags both fds' `user_data`.
         let conn_key = ConnectionKey(self.conns.insert(Connection::new(
+            self.kind,
             client,
             device,
             device_endpoint,
@@ -194,7 +210,8 @@ impl DeviceProxy {
                 log_rate!(
                     log::Level::Warn,
                     WARN_WINDOW,
-                    "dial: watching the client fd failed: {e}"
+                    "{}: watching the client fd failed: {e}",
+                    self.kind
                 );
                 self.close_conn(conn_key, reactor);
                 return;
@@ -206,7 +223,8 @@ impl DeviceProxy {
                 log_rate!(
                     log::Level::Warn,
                     WARN_WINDOW,
-                    "dial: watching the device fd failed: {e}"
+                    "{}: watching the device fd failed: {e}",
+                    self.kind
                 );
                 reactor.unwatch(client_reg).ok();
                 self.close_conn(conn_key, reactor);
@@ -220,7 +238,10 @@ impl DeviceProxy {
             .get_mut(conn_key.0)
             .expect("the just-inserted connection is present");
         conn.attach_registrations(client_reg, device_reg);
-        log::debug!("dial: accepted a client; connecting to {device_endpoint}");
+        log::debug!(
+            "{}: accepted a client; connecting to {device_endpoint}",
+            self.kind
+        );
     }
 
     fn on_connection_readable(
@@ -231,7 +252,10 @@ impl DeviceProxy {
     ) {
         let (outcome, learned) = {
             let Some(conn) = self.conns.get_mut(conn_key.0) else {
-                log::trace!("dial: readable event for an unknown connection; ignoring");
+                log::trace!(
+                    "{}: readable event for an unknown connection; ignoring",
+                    self.kind
+                );
                 return;
             };
             let outcome = conn.readable(fd, reactor);
@@ -247,12 +271,12 @@ impl DeviceProxy {
 
     /// Refuses an endpoint that can never name a device ([`is_never_a_peer`]) or names this host:
     /// dialing it would reach a local service. Link-local is fine on purpose: the dial goes out the
-    /// target interface, on-link.
+    /// target interface, on-link. A proxy without a REST listener ignores every endpoint.
     fn adopt_rest_endpoint(&mut self, endpoint: SocketAddrV4) {
-        if self.rest_endpoint == Some(endpoint) {
+        if self.rest.is_none() || self.rest_endpoint == Some(endpoint) {
             return;
         }
-        if is_never_a_peer(IpAddr::V4(*endpoint.ip())) || names_this_host(endpoint) {
+        if is_never_a_peer(IpAddr::V4(*endpoint.ip())) || names_this_host(self.kind, endpoint) {
             log::debug!(
                 "dial: ignoring {}'s REST endpoint {endpoint}: it can't name a device",
                 self.desc_endpoint
@@ -274,7 +298,10 @@ impl DeviceProxy {
     ) {
         let outcome = {
             let Some(conn) = self.conns.get_mut(conn_key.0) else {
-                log::trace!("dial: writable event for an unknown connection; ignoring");
+                log::trace!(
+                    "{}: writable event for an unknown connection; ignoring",
+                    self.kind
+                );
                 return;
             };
             conn.writable(fd, reactor)
@@ -291,7 +318,7 @@ impl DeviceProxy {
             .expect("close_conn's callers hold a live connection key");
         let endpoint = conn.device_endpoint();
         conn.teardown(reactor);
-        log::debug!("dial: closed a connection to {endpoint}");
+        log::debug!("{}: closed a connection to {endpoint}", self.kind);
     }
 
     fn sweep(&mut self, now: Instant, reactor: &mut Reactor) {
@@ -302,7 +329,7 @@ impl DeviceProxy {
             .map(|(key, conn)| (ConnectionKey(key), conn.device_endpoint()))
             .collect();
         for (conn_key, device_endpoint) in expired {
-            log::debug!("dial: connection to {device_endpoint} timed out");
+            log::debug!("{}: connection to {device_endpoint} timed out", self.kind);
             self.close_conn(conn_key, reactor);
         }
     }
@@ -316,7 +343,11 @@ impl Handler for DeviceProxy {
     fn on_readable(&mut self, event: ReadyEvent, reactor: &mut Reactor) {
         if event.fd == self.desc.as_raw_fd() {
             self.accept_desc(reactor);
-        } else if event.fd == self.rest.as_raw_fd() {
+        } else if self
+            .rest
+            .as_ref()
+            .is_some_and(|rest| event.fd == rest.as_raw_fd())
+        {
             self.accept_rest(reactor);
         } else {
             self.on_connection_readable(
@@ -343,14 +374,14 @@ impl Handler for DeviceProxy {
 
 /// Whether `endpoint` is one of this host's own addresses. An address list that can't be read
 /// answers yes: refusing a device beats dialing the host.
-pub(super) fn names_this_host(endpoint: SocketAddrV4) -> bool {
+pub(super) fn names_this_host(kind: ProxyKind, endpoint: SocketAddrV4) -> bool {
     match host_v4_addrs() {
         Ok(addrs) => addrs.contains(endpoint.ip()),
         Err(e) => {
             log_rate!(
                 log::Level::Warn,
                 WARN_WINDOW,
-                "dial: listing this host's addresses failed: {e}; not proxying {endpoint}"
+                "{kind}: listing this host's addresses failed: {e}; not proxying {endpoint}"
             );
             true
         }
@@ -376,11 +407,12 @@ mod tests {
         let rest = TcpSocket::listen(Ipv4Addr::LOCALHOST).expect("rest listen");
         let rest_addr = rest.local_addr();
         let mut proxy = DeviceProxy::new(
+            ProxyKind::Dial,
             Ipv4Addr::LOCALHOST,
             None, // no egress pin on loopback
             desc,
             SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 8008),
-            rest,
+            Some(rest),
         );
         proxy.adopt_key(key);
         (proxy, rest_addr)
@@ -402,6 +434,22 @@ mod tests {
         let link_local: SocketAddrV4 = "169.254.9.9:8009".parse().unwrap();
         proxy.adopt_rest_endpoint(link_local);
         assert_eq!(proxy.rest_endpoint, Some(link_local));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "needs a real socket")]
+    fn a_wsd_proxy_adopts_no_rest_endpoint() {
+        let desc = TcpSocket::listen(Ipv4Addr::LOCALHOST).expect("desc listen");
+        let mut proxy = DeviceProxy::new(
+            ProxyKind::Wsd,
+            Ipv4Addr::LOCALHOST,
+            None,
+            desc,
+            SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 5357),
+            None,
+        );
+        proxy.adopt_rest_endpoint("10.0.0.5:8009".parse().unwrap());
+        assert_eq!(proxy.rest_endpoint, None);
     }
 
     #[test]
@@ -462,8 +510,9 @@ mod tests {
         // Accepting on a connected socket fails with EINVAL, standing in for the EMFILE the proxy
         // cannot drain. Either way it must not stay registered and re-firing on a readiness it
         // will never consume.
-        proxy.rest =
-            TcpSocket::connect(rest_addr, Ipv4Addr::LOCALHOST, |_| Ok(())).expect("client connect");
+        proxy.rest = Some(
+            TcpSocket::connect(rest_addr, Ipv4Addr::LOCALHOST, |_| Ok(())).expect("client connect"),
+        );
         assert!(proxy.accept_client(Listener::Rest, &mut reactor).is_none());
         assert!(
             !reactor.is_registered(key),

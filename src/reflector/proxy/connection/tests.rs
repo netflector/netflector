@@ -41,6 +41,7 @@ fn drive_forward(
     for _ in 0..2000 {
         {
             let mut ctx = DirectionContext {
+                kind: ProxyKind::Dial,
                 from,
                 from_reg: None,
                 to,
@@ -84,8 +85,14 @@ fn split_remainder_when_the_header_is_partly_sent() {
 #[test]
 fn buffer_tail_keeps_within_cap_and_closes_on_overflow() {
     let mut send = StreamBuffer::with_capacity(4);
-    assert_eq!(buffer_tail(&mut send, b"ab", b"cd"), Outcome::Keep); // fills the 4-byte cap
-    assert_eq!(buffer_tail(&mut send, b"x", b""), Outcome::Close); // past it: drop-and-close
+    assert_eq!(
+        buffer_tail(ProxyKind::Dial, &mut send, b"ab", b"cd"),
+        Outcome::Keep
+    ); // fills the 4-byte cap
+    assert_eq!(
+        buffer_tail(ProxyKind::Dial, &mut send, b"x", b""),
+        Outcome::Close
+    ); // past it: drop-and-close
 }
 
 #[test]
@@ -231,6 +238,7 @@ fn forward_reports_source_eof_when_the_peer_closes_its_write() {
     let mut learned_rest = None;
     let outcome = loop {
         let mut ctx = DirectionContext {
+            kind: ProxyKind::Dial,
             from: &from,
             from_reg: None,
             to: &to,
@@ -270,6 +278,7 @@ fn watched_connection() -> (Reactor, Connection, TcpSocket, TcpSocket) {
         location: None,
     };
     let conn = Connection {
+        kind: ProxyKind::Dial,
         client,
         client_reg: Some(client_reg),
         device,

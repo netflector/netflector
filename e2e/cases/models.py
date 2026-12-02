@@ -147,6 +147,21 @@ class DialCase:
 
 
 @dataclasses.dataclass(frozen=True)
+class WsdProxyCase:
+    name: str
+    host: str  # a key of fixtures.WSD_HOSTS: the captured host the device replays
+    group: str = SSDP_GROUP_V4
+    family: int = 4
+    timeout_seconds: float = 8.0
+    serve_seconds: float = 6.0
+    passive: bool = False  # the device announces Hellos and the client listens, vs a Probe
+    unreachable: bool = False
+    config: str = "config-wsd-proxy.toml"
+    expect_echoed: bool = False
+    direction: str = "forward"
+
+
+@dataclasses.dataclass(frozen=True)
 class DialAddressChangeCase:
     # A full DIAL pass, then the same pass again after netflector's source IPv4 changes, then again
     # after its target IPv4 changes -- to a *different* address each time. A passing re-run is the 7d

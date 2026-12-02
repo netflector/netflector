@@ -264,7 +264,7 @@ impl<C: Classify> PacketHandler for SimpleReflector<C> {
             return Outcome::Stalled(message_type);
         }
 
-        // A DIAL rewrite is exempt from the unreachable-advertisement gate: its payload now names
+        // A proxy rewrite is exempt from the unreachable-advertisement gate: its payload now names
         // our own egress-side listener, reachable from that link whatever its address class. An
         // untouched payload, or one a rewrite only trimmed, still advertises the far link's
         // addresses, so the gate reads what goes out.

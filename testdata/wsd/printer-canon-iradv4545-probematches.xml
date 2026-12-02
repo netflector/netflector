@@ -1,0 +1,21 @@
+<s:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+  <s:Header xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">
+    <a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</a:Action>
+    <a:MessageID>urn:uuid:259caa50-4ec4-11ea-8000-00005e00530a</a:MessageID>
+    <a:RelatesTo>urn:uuid:cd70ca15-2db6-afc4-069a-7084f528943e</a:RelatesTo>
+    <a:To>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:To>
+    <d:AppSequence InstanceId="371" MessageNumber="12"/>
+  </s:Header>
+  <s:Body xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">
+    <d:ProbeMatches>
+      <d:ProbeMatch xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+        <a:EndpointReference>
+          <a:Address>urn:uuid:6d4ff0ce-6b11-11d8-8020-00005e00530a</a:Address>
+        </a:EndpointReference>
+        <d:Types xmlns:wsdp="http://schemas.xmlsoap.org/ws/2006/02/devprof" xmlns:ns1="http://schemas.microsoft.com/windows/2006/08/wdp/print" xmlns:ns2="http://www.canon.com/ns/active/wsd">wsdp:Device ns1:PrintDeviceType ns2:MFP</d:Types>
+        <d:XAddrs>http://172.16.9.123:80/wsd/mex</d:XAddrs>
+        <d:MetadataVersion>16</d:MetadataVersion>
+      </d:ProbeMatch>
+    </d:ProbeMatches>
+  </s:Body>
+</s:Envelope>
