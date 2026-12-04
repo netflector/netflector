@@ -367,6 +367,7 @@ fn lookup<T, R>(
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::CommandExt;
     use std::process::Command;
 
     use super::*;
@@ -403,6 +404,10 @@ mod tests {
             command
                 .args(["--exact", test, "--test-threads=1", "--nocapture"])
                 .env(CHILD_MODE, mode);
+            // A hook makes std fork and exec instead of posix_spawn, whose child runs on a small
+            // stack of its own that Valgrind crashes on (bugs.kde.org/342040).
+            // SAFETY: the hook does nothing, so it is async-signal-safe.
+            unsafe { command.pre_exec(|| Ok(())) };
             prepare(mode, &mut command);
             let output = command.output().expect("spawn the test binary");
             let report = format!(
