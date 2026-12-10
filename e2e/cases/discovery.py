@@ -31,6 +31,22 @@ ROUNDTRIP_CASES = [
         family=6,
         group=SSDP_GROUP_V6_SITE,
     ),
+    # A link-local device address falls back to netflector's, so the IPv6 case searches the
+    # site-local group.
+    RoundTripCase(
+        name="ssdp_msearch_roundtrip_keeping_device_source",
+        family=4,
+        group=SSDP_GROUP_V4,
+        config="config-ssdp-keep-source.toml",
+        expect_device_source=True,
+    ),
+    RoundTripCase(
+        name="ssdp_msearch_roundtrip_ipv6_site_local_keeping_device_source",
+        family=6,
+        group=SSDP_GROUP_V6_SITE,
+        config="config-ssdp-keep-source.toml",
+        expect_device_source=True,
+    ),
     RoundTripCase(
         name="ssdp_msearch_no_responder_no_reply",
         family=4,

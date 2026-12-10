@@ -81,7 +81,9 @@ pub(crate) fn build(
     } else {
         (None, "announcements + searches")
     };
-    build_pair(reflector, interfaces, dispatcher, WSD, rewrite, summary)
+    build_pair(
+        reflector, interfaces, dispatcher, WSD, rewrite, false, summary,
+    )
 }
 
 fn proxy_rewrite(target: CaptureKey) -> Box<dyn ReplyRewrite> {

@@ -46,7 +46,7 @@ class TestCase:
     # destination it re-emitted to.
     expect_netflector_log: str | None = None
     # Send from a fixed port and require the reflected packet to come from that port and from
-    # the sender's own segment: the UDP relay keeps the source as sent.
+    # the sender's own segment: the UDP relay and ssdp_keep_source keep the source as sent.
     expect_source_preserved: bool = False
     # The receiver binds to its own address, so only a unicast copy sent to it arrives: the
     # config names the probe as a peer of its segment.
@@ -85,6 +85,9 @@ class RoundTripCase:
     # The responder binds to its own address, so only a unicast copy of the search arrives: the
     # config names it as a peer of its segment.
     responder_unicast: bool = False
+    # The reply must come from the responder's own segment and port (ssdp_keep_source), not from
+    # netflector.
+    expect_device_source: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

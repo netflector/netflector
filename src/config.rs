@@ -65,6 +65,8 @@ pub(crate) struct Mdns {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ssdp {
     pub(crate) dial: bool,
+    /// Relay advertisements and search replies from the device's own address, not the egress's.
+    pub(crate) keep_source: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +203,9 @@ impl TryFrom<(String, RawReflector)> for Reflector {
         if raw.mdns_services.is_some() && !raw.mdns {
             return Err(ConfigError::MdnsServicesWithoutMdns { name });
         }
+        if raw.ssdp_keep_source && !raw.ssdp {
+            return Err(ConfigError::SsdpKeepSourceWithoutSsdp { name });
+        }
         if raw.macs.is_some() && !raw.wol && !raw.mdns && !raw.ssdp && !raw.wsd {
             return Err(ConfigError::MacsUnused { name });
         }
@@ -224,7 +229,10 @@ impl TryFrom<(String, RawReflector)> for Reflector {
             mdns: raw.mdns.then_some(Mdns {
                 services: raw.mdns_services,
             }),
-            ssdp: raw.ssdp.then_some(Ssdp { dial: raw.dial }),
+            ssdp: raw.ssdp.then_some(Ssdp {
+                dial: raw.dial,
+                keep_source: raw.ssdp_keep_source,
+            }),
             wsd: raw.wsd.then_some(Wsd {
                 proxy: raw.wsd_proxy,
             }),
@@ -435,11 +443,14 @@ fn protocol_list(reflector: &Reflector) -> String {
         });
     }
     if let Some(ssdp) = &reflector.ssdp {
-        protocols.push(if ssdp.dial {
-            "ssdp+dial".to_owned()
-        } else {
-            "ssdp".to_owned()
-        });
+        let mut ssdp_label = "ssdp".to_owned();
+        if ssdp.dial {
+            ssdp_label.push_str("+dial");
+        }
+        if ssdp.keep_source {
+            ssdp_label.push_str("+keep_source");
+        }
+        protocols.push(ssdp_label);
     }
     if let Some(wsd) = &reflector.wsd {
         protocols.push(if wsd.proxy {

@@ -306,6 +306,7 @@ mdns      = true                 # optional; enable mDNS reflection (default fal
 mdns_services = ["_ipp._tcp"]    # optional; DNS-SD service types to reflect (see below). Omit for every service.
 ssdp      = true                 # optional; enable SSDP reflection (default false)
 dial      = true                 # optional; enable the DIAL app proxy (requires ssdp; IPv4-only; default false)
+ssdp_keep_source = true          # optional; relay SSDP from the device's own address (requires ssdp; default false)
 wsd       = true                 # optional; enable WS-Discovery reflection (default false)
 wsd_proxy = true                 # optional, default false. Proxy computers found over WSD so Windows Explorer lists them. Needs wsd and IPv4
 wol_ports = [7, 9]               # optional; WoL UDP ports (default [7, 9]); only valid when wol = true
@@ -341,7 +342,7 @@ then optional; with none, the environment is the whole configuration. Variables 
   becomes the entry's name (and thus its log label) unless a `NAME` parameter overrides it. It must
   differ from every `[reflectors.<key>]` in a configuration file, whatever `NAME` says.
 - `<PARAM>` is `NAME` or any field from the entry table above (`SOURCE_IF`, `TARGET_IF`,
-  `SOURCE_PEERS`, `TARGET_PEERS`, `MACS`, `WOL`, `MDNS`, `MDNS_SERVICES`, `SSDP`, `WSD`, `DIAL`, `WSD_PROXY`, `WOL_PORTS`,
+  `SOURCE_PEERS`, `TARGET_PEERS`, `MACS`, `WOL`, `MDNS`, `MDNS_SERVICES`, `SSDP`, `SSDP_KEEP_SOURCE`, `WSD`, `DIAL`, `WSD_PROXY`, `WOL_PORTS`,
   `ADDRESS_FAMILY`, `BIDIRECTIONAL`, `UDP_PORTS`, `UDP_GROUPS`, `UDP_BROADCAST`), case-insensitive.
 
 The globals are `NETFLECTOR_LOG_LEVEL`, `NETFLECTOR_LOG_TARGET`, `NETFLECTOR_USER`,
@@ -547,6 +548,16 @@ search (expiring shortly after the search's `MX` window) and needs no configurat
 device's `LOCATION` URL and driving an app launch across segments is the job of the optional DIAL proxy
 below.
 
+Relayed advertisements and replies come from netflector's own address on the source segment; the
+device's address travels in `LOCATION`. A client that ignores `LOCATION` and connects to the address
+the datagram came from reaches netflector instead of the device. The Roku mobile app is one. For
+such clients set `ssdp_keep_source = true`: advertisements and replies keep the device's own address
+and port. netflector still delivers them on the source segment itself, so no firewall rule is
+needed. Windows accepts SSDP only from its own subnet, so leave the option off on an entry whose
+clients run Windows. A datagram still comes from netflector when the device's address is
+link-local or names no single host, or when the DIAL proxy rewrote its `LOCATION` to name
+netflector.
+
 WSD (WS-Discovery) works the same way but on port 3702 with SOAP messages instead of HTTPU: `Hello` /
 `Bye` announcements are relayed target→source, and a client's `Probe` / `Resolve` is relayed
 source→target with the device's unicast `ProbeMatches` / `ResolveMatches` proxied back through a
@@ -730,7 +741,9 @@ their mirror image:
   can claim any name, another host's `.local` hostname included, or withdraw one with a goodbye
   record (TTL 0). Address records name no service, so [`mdns_services`](#the-mdns_services-field)
   keeps them, and [`macs`](#the-macs-field) matches a source MAC the sender sets itself. Both lists
-  choose what honest devices show; neither stops a hostile one.
+  choose what honest devices show; neither stops a hostile one. With `ssdp_keep_source = true`,
+  their SSDP advertisements and replies reach `source_if` with whatever source address they carry,
+  injected below the host's IP firewall like the [UDP relay](#udp-relay)'s frames.
 - Hosts on `source_if` only ask: their mDNS queries, SSDP and WSD searches and magic packets cross,
   their answers, advertisements and `LOCATION`s do not. Two features go further. With `dial = true` or
   `wsd_proxy = true`, the proxy forwards any request, whatever its method (`HEAD` aside) or path, to

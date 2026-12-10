@@ -1,7 +1,8 @@
 //! The SSDP reflector: `NOTIFY` advertisements reflect target → source as a plain multicast
 //! re-emit, `M-SEARCH`es source → target with each searcher's unicast `200 OK` routed back through
 //! a per-searcher session. With `dial`, a [`ProxyRewrite`] rewrites a target→source datagram's DIAL
-//! `LOCATION` to a source-side proxy on both legs.
+//! `LOCATION` to a source-side proxy on both legs. With `ssdp_keep_source`, advertisements and
+//! search replies keep the device's own address.
 
 use std::time::Duration;
 
@@ -82,7 +83,20 @@ pub(crate) fn build(
     } else {
         (None, "advertisements + searches")
     };
-    build_pair(reflector, interfaces, dispatcher, SSDP, rewrite, summary)
+    let summary = if ssdp.keep_source {
+        format!("{summary}, from the device's address")
+    } else {
+        summary.to_owned()
+    };
+    build_pair(
+        reflector,
+        interfaces,
+        dispatcher,
+        SSDP,
+        rewrite,
+        ssdp.keep_source,
+        &summary,
+    )
 }
 
 fn dial_rewrite(target: CaptureKey) -> Box<dyn ReplyRewrite> {

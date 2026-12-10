@@ -33,6 +33,7 @@ class DockerBackend(Backend):
 
     PROBES_SURVIVE_DELETE = True
     ECHOES_OWN_FRAMES = True
+    KEEPS_FOREIGN_UNICAST_SOURCE = False
 
     def __init__(self, args: argparse.Namespace, prefix: str) -> None:
         super().__init__(args, prefix)

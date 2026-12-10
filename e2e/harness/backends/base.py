@@ -26,6 +26,11 @@ class Backend:
     # the mirrored DIAL cases assert the `echoed` count stays absent there.
     ECHOES_OWN_FRAMES = False
 
+    # Whether a unicast datagram netflector sends with the other segment's source address arrives
+    # with that address. The Docker host runs bridged frames through Docker's MASQUERADE rules
+    # (bridge-nf-call-iptables), so there it arrives from the bridge's gateway, port kept.
+    KEEPS_FOREIGN_UNICAST_SOURCE = True
+
     def __init__(self, args: argparse.Namespace, prefix: str) -> None:
         self.args = args
         self.prefix = prefix

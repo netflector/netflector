@@ -66,6 +66,8 @@ def main() -> int:
     search_expectation.add_argument("--expect-payload-hex", type=parse_payload_hex, help="expected 200 OK payload")
     search_expectation.add_argument("--expect-none", action="store_true", help="fail if any reply is received")
     search_expectation.add_argument("--no-wait", action="store_true", help="send the M-SEARCH and exit without awaiting a reply")
+    search_parser.add_argument("--expect-source-net", help="network the reply's source address must be in")
+    search_parser.add_argument("--expect-source-port", type=int, help="port the reply's source must be")
     search_parser.set_defaults(func=search)
 
     device_parser = subparsers.add_parser(

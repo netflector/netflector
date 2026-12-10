@@ -3,12 +3,13 @@
 //! enters as the [`Classify`] gate and the [`Emit`] policy. The stateful search directions use
 //! `SearchReflector` instead.
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use crate::dispatch::{CaptureKey, DatagramSource, Outcome, PacketDispatcher, PacketHandler};
 use crate::interface::InterfaceAddresses;
 use crate::logging::log_rate;
 use crate::net::packet::Packet;
+use crate::net::{is_link_local, is_never_a_peer};
 use crate::reactor::Reactor;
 
 use super::{Delivery, NoRewrite, ReplyRewrite, Rewrite, Verdict, WARN_WINDOW, egress_sources};
@@ -31,15 +32,22 @@ pub(crate) enum Source {
     /// The captured sender's own ip:port: the transparent relay, whose peers read the sender off
     /// the datagram.
     Captured,
+    /// The captured sender's own ip:port, for clients that take a device's address from the
+    /// datagram instead of the payload. A sender the egress link can't reach, and a payload
+    /// rewritten to name our own listener, fall back to the egress.
+    Device(SourcePort),
 }
 
 impl Source {
-    fn resolve(self, packet: &Packet) -> DatagramSource {
+    fn resolve(self, packet: &Packet, names_our_listener: bool) -> DatagramSource {
         match self {
-            Self::Egress(port) => DatagramSource::Egress {
+            Self::Captured => DatagramSource::Exact(packet.source),
+            Self::Device(_) if !names_our_listener && routable_host(packet.source.ip()) => {
+                DatagramSource::Exact(packet.source)
+            }
+            Self::Egress(port) | Self::Device(port) => DatagramSource::Egress {
                 port: port.resolve(packet),
             },
-            Self::Captured => DatagramSource::Exact(packet.source),
         }
     }
 }
@@ -128,6 +136,14 @@ impl Emit {
             ttl: Ttl::Captured,
             unicast: UnicastTo::Nowhere,
         }
+    }
+
+    pub(crate) const fn keep_device_source(self) -> Self {
+        let source = match self.source {
+            Source::Egress(port) => Source::Device(port),
+            source => source,
+        };
+        Self { source, ..self }
     }
 
     pub(crate) const fn unicast_to_broadcast(self) -> Self {
@@ -269,13 +285,13 @@ impl<C: Classify> PacketHandler for SimpleReflector<C> {
         // untouched payload, or one a rewrite only trimmed, still advertises the far link's
         // addresses, so the gate reads what goes out.
         let keeps_addresses = self.rewrite.keeps_advertised_addresses();
-        let (payload, checked) =
+        let (payload, names_our_listener) =
             match self
                 .rewrite
                 .rewrite(packet, self.egress, dispatcher, reactor)
             {
-                Rewrite::Verbatim => (packet.payload, true),
-                Rewrite::Replaced(payload) => (payload, keeps_addresses),
+                Rewrite::Verbatim => (packet.payload, false),
+                Rewrite::Replaced(payload) => (payload, !keeps_addresses),
                 Rewrite::Refused => return Outcome::Refused(message_type),
                 Rewrite::Unreadable => {
                     log::debug!(
@@ -287,7 +303,7 @@ impl<C: Classify> PacketHandler for SimpleReflector<C> {
                     return Outcome::Dropped(message_type);
                 }
             };
-        if checked && (self.suppress)(payload) {
+        if !names_our_listener && (self.suppress)(payload) {
             log::debug!(
                 "{}: suppressing {} from {}: advertises only unreachable addresses",
                 self.name,
@@ -301,7 +317,7 @@ impl<C: Classify> PacketHandler for SimpleReflector<C> {
             dispatcher,
             self.egress,
             dest,
-            self.emit.source.resolve(packet),
+            self.emit.source.resolve(packet, names_our_listener),
             self.emit.ttl.resolve(packet),
             payload,
         ) {
@@ -351,6 +367,10 @@ fn link_destination(
         (SocketAddr::V4(_), UnicastTo::Group { v4, .. }) => SocketAddr::from((v4, port)),
         (SocketAddr::V6(_), UnicastTo::Group { v6, .. }) => SocketAddr::from((v6, port)),
     })
+}
+
+fn routable_host(ip: IpAddr) -> bool {
+    !is_link_local(ip) && !is_never_a_peer(ip)
 }
 
 #[cfg(test)]
@@ -536,6 +556,25 @@ mod tests {
         assert_eq!(SourcePort::Captured.resolve(&packet), 40000);
         assert_eq!(Ttl::Fixed(2).resolve(&packet), 2);
         assert_eq!(Ttl::Captured.resolve(&packet), 7);
+    }
+
+    #[test]
+    fn a_device_source_keeps_a_routable_sender_that_the_payload_names() {
+        let device = Source::Device(SourcePort::Fixed(1900));
+        let ours = DatagramSource::Egress { port: 1900 };
+        let packet = packet_to("10.0.0.2:9");
+        assert_eq!(
+            device.resolve(&packet, false),
+            DatagramSource::Exact(packet.source)
+        );
+        assert_eq!(device.resolve(&packet, true), ours);
+        for unroutable in ["169.254.7.9:40000", "[fe80::7]:40000", "0.0.0.0:40000"] {
+            let packet = Packet {
+                source: unroutable.parse().unwrap(),
+                ..packet
+            };
+            assert_eq!(device.resolve(&packet, false), ours);
+        }
     }
 
     #[test]
