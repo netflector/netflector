@@ -229,6 +229,22 @@ an
 entry with
 .Ic dial
 is rejected at startup.
+.It Ic ssdp_keep_source
+Relay SSDP advertisements and search replies from the device's own address
+and port rather than from this host's address on
+.Ic source_if .
+Boolean, default
+.Cm false .
+Some clients, such as the Roku mobile app, ignore the LOCATION header and
+connect to the address a reply came from.
+Windows accepts SSDP only from its own subnet, so leave this off on an entry
+whose clients run Windows.
+A datagram still comes from this host's address when the device's address is
+link-local or names no single host, or when
+.Ic dial
+rewrote its LOCATION.
+Requires
+.Ic ssdp .
 .It Ic wsd
 Enable WS-Discovery reflection.
 Boolean, default

@@ -184,9 +184,9 @@ def dial_device(args: argparse.Namespace) -> int:
 
 
 def _dial_discover(args):
-    # Return the (netflector-rewritten) SSDP response carrying the device LOCATION, or None on timeout. Active
-    # discovery sends an M-SEARCH and reads the unicast 200 OK; passive discovery joins the group and waits
-    # for the relayed NOTIFY ssdp:alive.
+    # Return the (netflector-rewritten) SSDP response carrying the device LOCATION and its sender's address,
+    # or None on timeout. Active discovery sends an M-SEARCH and reads the unicast 200 OK; passive discovery
+    # joins the group and waits for the relayed NOTIFY ssdp:alive.
     family = socket.AF_INET6 if args.family == 6 else socket.AF_INET
     udp_bind = "::" if family == socket.AF_INET6 else "0.0.0.0"
     with socket.socket(family, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
@@ -206,7 +206,7 @@ def _dial_discover(args):
                 if text.upper().startswith("NOTIFY") and DIAL_SERVICE_TYPE in text \
                         and any(ln.lower().startswith("location:") for ln in text.split("\r\n")):
                     print(f"dial-client received NOTIFY from {peer[0]}:{peer[1]}:\n{text}", flush=True)
-                    return text
+                    return text, peer[0]
             print(f"dial-client: no DIAL NOTIFY for {args.timeout:.3f}s", file=sys.stderr, flush=True)
             return None
         # Active discovery: send the M-SEARCH from a bound source port, await the proxied unicast 200 OK.
@@ -232,7 +232,7 @@ def _dial_discover(args):
             return None
         text = payload.decode("latin-1")
         print(f"dial-client received 200 OK from {peer[0]}:{peer[1]}:\n{text}", flush=True)
-        return text
+        return text, peer[0]
 
 
 def dial_client(args: argparse.Namespace) -> int:
@@ -243,8 +243,14 @@ def dial_client(args: argparse.Namespace) -> int:
     refl = args.netflector_authority  # netflector's source_if address (host only; LOCATION ports are dynamic)
     device = args.device_authority    # the device's TRUE target-side host, asserted absent from rewrites
 
-    text = _dial_discover(args)
-    if text is None:
+    discovered = _dial_discover(args)
+    if discovered is None:
+        return 1
+    text, sender = discovered
+    # A LOCATION naming netflector must come from netflector, ssdp_keep_source or not.
+    if sender != refl:
+        print(f"dial-client: discovery came from {sender!r}, not the netflector authority {refl!r}",
+              file=sys.stderr, flush=True)
         return 1
     location = next((ln.split(":", 1)[1].strip() for ln in text.split("\r\n")
                      if ln.lower().startswith("location:")), None)

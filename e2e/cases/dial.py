@@ -11,6 +11,21 @@ DIAL_CASES = [
         group=SSDP_GROUP_V4,
         passive=True,
     ),
+    # The rewritten LOCATION names netflector, so the datagram carrying it still comes from
+    # netflector under ssdp_keep_source.
+    DialCase(
+        name="dial_launch_roundtrip_keeping_device_source",
+        family=4,
+        group=SSDP_GROUP_V4,
+        config="config-ssdp-keep-source.toml",
+    ),
+    DialCase(
+        name="dial_passive_notify_roundtrip_keeping_device_source",
+        family=4,
+        group=SSDP_GROUP_V4,
+        passive=True,
+        config="config-ssdp-keep-source.toml",
+    ),
     DialCase(
         name="dial_upstream_unreachable",
         family=4,

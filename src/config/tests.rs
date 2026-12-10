@@ -813,6 +813,42 @@ fn dial_requires_ipv4() {
 }
 
 #[test]
+fn ssdp_keep_source_parses() {
+    let cfg = from_toml(
+        r#"
+            [reflectors.roku]
+            source_if = "phones"
+            target_if = "tvs"
+            ssdp = true
+            ssdp_keep_source = true
+            "#,
+    )
+    .unwrap();
+    assert_eq!(
+        cfg.reflectors[0].ssdp,
+        Some(Ssdp {
+            dial: false,
+            keep_source: true
+        })
+    );
+}
+
+#[test]
+fn ssdp_keep_source_without_ssdp() {
+    let text = r#"
+            [reflectors.x]
+            source_if = "a"
+            target_if = "b"
+            mdns = true
+            ssdp_keep_source = true
+        "#;
+    assert!(matches!(
+        err(text),
+        ConfigError::SsdpKeepSourceWithoutSsdp { .. }
+    ));
+}
+
+#[test]
 fn wsd_proxy_parses() {
     let cfg = from_toml(
         r#"

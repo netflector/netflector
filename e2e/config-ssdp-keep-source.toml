@@ -1,0 +1,10 @@
+log_level = "debug"
+
+# SSDP relayed from the device's own address. dial is on too: a reply the DIAL proxy rewrote names
+# netflector, so it still comes from netflector's address.
+[reflectors.keep-source]
+source_if = "nf_source"
+target_if = "nf_target"
+ssdp = true
+dial = true
+ssdp_keep_source = true

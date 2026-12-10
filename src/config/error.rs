@@ -98,6 +98,9 @@ pub(crate) enum ConfigError {
     )]
     DialRequiresIpv4 { name: ReflectorName },
 
+    #[error("reflector \"{name}\" sets ssdp_keep_source but does not enable ssdp")]
+    SsdpKeepSourceWithoutSsdp { name: ReflectorName },
+
     #[error("reflector \"{name}\" sets wsd_proxy but does not enable wsd")]
     WsdProxyWithoutWsd { name: ReflectorName },
 

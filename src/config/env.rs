@@ -27,6 +27,7 @@ struct PartialReflector {
     mdns_services: Option<ServiceList>,
     ssdp: Option<bool>,
     dial: Option<bool>,
+    ssdp_keep_source: Option<bool>,
     wsd: Option<bool>,
     wsd_proxy: Option<bool>,
     bidirectional: Option<bool>,
@@ -70,6 +71,12 @@ impl PartialReflector {
             "mdns_services" => put(&mut self.mdns_services, env_value(value, var)?, param, var),
             "ssdp" => put(&mut self.ssdp, env_bool(value, var)?, param, var),
             "dial" => put(&mut self.dial, env_bool(value, var)?, param, var),
+            "ssdp_keep_source" => put(
+                &mut self.ssdp_keep_source,
+                env_bool(value, var)?,
+                param,
+                var,
+            ),
             "wsd" => put(&mut self.wsd, env_bool(value, var)?, param, var),
             "wsd_proxy" => put(&mut self.wsd_proxy, env_bool(value, var)?, param, var),
             "bidirectional" => put(&mut self.bidirectional, env_bool(value, var)?, param, var),
@@ -102,6 +109,7 @@ impl PartialReflector {
             mdns_services: self.mdns_services,
             ssdp: self.ssdp.unwrap_or(false),
             dial: self.dial.unwrap_or(false),
+            ssdp_keep_source: self.ssdp_keep_source.unwrap_or(false),
             wsd: self.wsd.unwrap_or(false),
             wsd_proxy: self.wsd_proxy.unwrap_or(false),
             bidirectional: self.bidirectional.unwrap_or(false),
@@ -240,7 +248,7 @@ fn env_bool(value: &str, var: &str) -> Result<bool, ConfigError> {
 mod tests {
     use crate::config::conflict::Protocol;
     use crate::config::error::{ParseValueError, RequiredField};
-    use crate::config::{Config, ConfigError, LogLevel, LogTarget, Wsd};
+    use crate::config::{Config, ConfigError, LogLevel, LogTarget, Ssdp, Wsd};
 
     fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
@@ -376,6 +384,24 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(cfg.reflectors[0].wsd, Some(Wsd { proxy: true }));
+    }
+
+    #[test]
+    fn env_ssdp_keep_source_flag() {
+        let cfg = from_env(&[
+            ("NETFLECTOR_ROKU_SOURCE_IF", "phones"),
+            ("NETFLECTOR_ROKU_TARGET_IF", "tvs"),
+            ("NETFLECTOR_ROKU_SSDP", "true"),
+            ("NETFLECTOR_ROKU_SSDP_KEEP_SOURCE", "true"),
+        ])
+        .unwrap();
+        assert_eq!(
+            cfg.reflectors[0].ssdp,
+            Some(Ssdp {
+                dial: false,
+                keep_source: true
+            })
+        );
     }
 
     #[test]

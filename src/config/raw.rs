@@ -60,6 +60,8 @@ pub(super) struct RawReflector {
     #[serde(default)]
     pub(super) dial: bool,
     #[serde(default)]
+    pub(super) ssdp_keep_source: bool,
+    #[serde(default)]
     pub(super) wsd: bool,
     #[serde(default)]
     pub(super) wsd_proxy: bool,

@@ -52,6 +52,7 @@ fn test_reflector() -> SearchReflector {
         Delivery::Link,
         None,
         TEST_PROTOCOL,
+        Emit::reply(TEST_TTL),
         no_rewrite(),
     )
 }
@@ -404,6 +405,7 @@ fn a_search_without_a_source_mac_opens_a_session() {
         Delivery::Link,
         None,
         TEST_PROTOCOL,
+        Emit::reply(TEST_TTL),
         no_rewrite(),
     );
     let packet = Packet {
@@ -436,6 +438,7 @@ fn a_search_of_a_family_no_peer_has_opens_no_session() {
         Delivery::Peers(Box::new([IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))])),
         None,
         TEST_PROTOCOL,
+        Emit::reply(TEST_TTL),
         no_rewrite(),
     );
     let packet = Packet {
@@ -473,6 +476,7 @@ fn a_session_listens_where_its_search_copies_come_from() -> std::io::Result<()> 
         Delivery::Peers(Box::new([peer])),
         None,
         TEST_PROTOCOL,
+        Emit::reply(TEST_TTL),
         no_rewrite(),
     );
     let packet = Packet {
@@ -527,6 +531,7 @@ fn a_failed_reflect_rolls_back_the_session_registration() {
         Delivery::Link,
         None,
         TEST_PROTOCOL,
+        Emit::reply(TEST_TTL),
         no_rewrite(),
     );
     let before = dispatcher.registration_count();

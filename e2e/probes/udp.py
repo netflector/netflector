@@ -228,7 +228,7 @@ def search(args: argparse.Namespace) -> int:
         if args.expect_none:
             print("searcher: expected no reply, but one was received", file=sys.stderr, flush=True)
             return 1
-        if payload == args.expect_payload_hex:
-            return 0
-        print("searcher: reply payload does not match expected 200 OK", file=sys.stderr, flush=True)
-        return 1
+        if payload != args.expect_payload_hex:
+            print("searcher: reply payload does not match expected 200 OK", file=sys.stderr, flush=True)
+            return 1
+        return 0 if source_as_expected(args, peer) else 1

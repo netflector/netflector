@@ -17,19 +17,23 @@ use std::time::{Duration, Instant};
 use crate::capture::{Capture, Read};
 use crate::interface::{Interface, InterfaceAddresses, InterfaceName, Ipv6Scope, if_index};
 use crate::net::MAX_FRAME_LEN;
-use crate::net::packet::Parsed;
+use crate::net::packet::{Packet, Parsed};
+use crate::reactor::Reactor;
+use crate::reflector::{Delivery, Emit, NoRewrite, ReplyRewrite, SimpleReflector, Verdict};
 use crate::sys::setsockopt;
 #[cfg(target_os = "linux")]
 use crate::sys::sockaddr_for;
-use crate::test_support::{Capability, addr, open_capture, open_interface, skip, sweep};
+use crate::test_support::{
+    Capability, ReplaceRewrite, addr, open_capture, open_interface, skip, sweep,
+};
 
-use super::CaptureKey;
 use super::datagram::{DatagramSource, build_udp, ethernet_dst};
 use super::interface_table::{InterfaceTable, Presence, Step};
 use super::lifecycle::InterfaceLifecycle;
 use super::multicast::tests::{BEST_EFFORT, REQUIRED};
 use super::multicast::{Gone, JoinError, Memberships, Target, Wait};
 use super::reassembly::Reassembler;
+use super::{CaptureKey, MessageType, Outcome, PacketDispatcher, PacketHandler};
 
 const INJECT_SRC_PORT: u16 = 40000;
 const INJECT_DST_PORT: u16 = 40009;
@@ -1268,6 +1272,56 @@ fn pair_sources_v6_multicast_by_destination_scope() -> io::Result<()> {
         link_source.is_unicast_link_local(),
         "ff02:: sourced from a link-local address, got {link_source}"
     );
+    Ok(())
+}
+
+// ssdp_keep_source through a reflector and the dispatcher's send path: the re-emit carries the
+// device's own source, unless a rewrite made the payload name our listener.
+#[test]
+fn pair_keeps_the_device_source_unless_the_payload_names_us() -> io::Result<()> {
+    let Some(pair) = InterfacePair::create() else {
+        return Ok(());
+    };
+    let mut dispatcher = PacketDispatcher::new();
+    let egress = dispatcher.open_capture(&pair.inject)?;
+    let mut reactor = Reactor::new()?;
+    let mut peer = open_capture(&pair.receive)?;
+    let group = Ipv4Addr::new(239, 255, 255, 250);
+    let device = SocketAddr::from((Ipv4Addr::new(203, 0, 113, 7), INJECT_SRC_PORT));
+    let packet = Packet {
+        source: device,
+        dest: SocketAddr::from((group, INJECT_DST_PORT)),
+        ttl: 2,
+        dst_mac: None,
+        src_mac: None,
+        payload: b"NOTIFY",
+    };
+    let cases: [(Box<dyn ReplyRewrite>, IpAddr, &[u8]); 2] = [
+        (Box::new(NoRewrite), device.ip(), b"NOTIFY"),
+        (
+            Box::new(ReplaceRewrite),
+            IpAddr::V4(pair.inject_v4()),
+            b"REWRITTEN",
+        ),
+    ];
+    for (rewrite, source, payload) in cases {
+        let mut reflector = SimpleReflector::new(
+            egress,
+            Delivery::Link,
+            "TEST",
+            "advertisement",
+            |_: &[u8]| Verdict::Reflect(MessageType::SsdpAdvertisement),
+            Emit::fixed(INJECT_SRC_PORT, 2).keep_device_source(),
+        )
+        .with_rewrite(rewrite);
+        assert_eq!(
+            reflector.on_packet(&packet, &mut dispatcher, &mut reactor),
+            Outcome::Reflected(MessageType::SsdpAdvertisement)
+        );
+        let sent = capture_injected(&mut peer, IpAddr::V4(group))?.expect("captured the re-emit");
+        assert_eq!(sent.payload, payload);
+        assert_eq!(sent.source.ip(), source);
+    }
     Ok(())
 }
 

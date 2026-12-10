@@ -11,6 +11,8 @@ from harness.settings import (
     NETFLECTOR_IFNAMES,
     NETFLECTOR_SOURCE_IFNAME,
     RECEIVER_IFNAME,
+    SEGMENT_V4_SUBNET,
+    SEGMENT_V6_PREFIX,
 )
 
 
@@ -66,6 +68,15 @@ class RoundTripRunner:
             if self.rt.expect_reply
             else ["--expect-none"]
         )
+        if self.rt.expect_device_source:
+            if self.env.backend.KEEPS_FOREIGN_UNICAST_SOURCE:
+                net = (
+                    f"{SEGMENT_V6_PREFIX[self.responder_seg]}::/64"
+                    if self.rt.family == 6
+                    else f"{SEGMENT_V4_SUBNET[self.responder_seg]}.0/24"
+                )
+                expectation += ["--expect-source-net", net]
+            expectation += ["--expect-source-port", str(self.rt.port)]
         ifname = self.env.backend.helper_ifname(NETFLECTOR_IFNAMES[self.searcher_seg])
         self.env.backend.start_probe(
             "searcher",

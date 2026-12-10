@@ -67,6 +67,19 @@ SSDP_CASES = [
         direction="forward",
         config="config-bidirectional.toml",
     ),
+    TestCase(
+        name="reflects_ssdp_notify_keeping_device_source",
+        send_port=SSDP_PORT,
+        receive_port=SSDP_PORT,
+        expect_mac=None,
+        timeout_seconds=5.0,
+        send_payload_hex=SSDP_NOTIFY_HEX,
+        expect_payload_hex=SSDP_NOTIFY_HEX,
+        group=SSDP_GROUP_V4,
+        direction="reverse",
+        config="config-ssdp-keep-source.toml",
+        expect_source_preserved=True,
+    ),
     # A routable LOCATION literal reflects; a link-local one is suppressed rather than relayed.
     TestCase(
         name="reflects_ssdp_notify_with_routable_location",

@@ -87,6 +87,7 @@ pub(crate) struct SearchReflector {
     /// Scopes each session's response registration, as `macs` does the announcement leg.
     device_macs: Option<MacSet>,
     protocol: SearchProtocol,
+    reply: Emit,
     /// One fresh reply transform per session: each needs its own scratch.
     make_reply: Box<dyn Fn() -> Box<dyn ReplyRewrite>>,
     sessions: LinearMap<SessionKey, Session>,
@@ -99,6 +100,7 @@ impl SearchReflector {
         delivery: Delivery,
         device_macs: Option<MacSet>,
         protocol: SearchProtocol,
+        reply: Emit,
         make_reply: Box<dyn Fn() -> Box<dyn ReplyRewrite>>,
     ) -> Self {
         Self {
@@ -107,6 +109,7 @@ impl SearchReflector {
             delivery,
             device_macs,
             protocol,
+            reply,
             make_reply,
             sessions: LinearMap::new(),
         }
@@ -191,7 +194,7 @@ impl SearchReflector {
                     self.protocol.name,
                     "response",
                     move |_: &[u8]| Verdict::Reflect(response_type),
-                    Emit::reply(self.protocol.ttl),
+                    self.reply,
                 )
                 .with_rewrite((self.make_reply)())
                 .with_suppress(self.protocol.suppress),
@@ -387,7 +390,8 @@ fn reply_source(dispatcher: &PacketDispatcher, target: CaptureKey, dest: IpAddr)
 
 /// Build a search-style protocol's two legs: announcements target → source and searches source →
 /// target with their unicast replies. `rewrite` mints the payload transform of the announcement leg
-/// and of each session's replies; `summary` goes into the startup log line.
+/// and of each session's replies; `keep_device_source` sends both from the device's own address;
+/// `summary` goes into the startup log line.
 ///
 /// # Errors
 /// As [`open_pair`].
@@ -397,11 +401,19 @@ pub(crate) fn build_pair(
     dispatcher: &mut PacketDispatcher,
     protocol: SearchProtocol,
     rewrite: Option<fn(CaptureKey) -> Box<dyn ReplyRewrite>>,
+    keep_device_source: bool,
     summary: &str,
 ) -> Result<(), BuildError> {
     let groups = protocol.groups(reflector.address_family);
     let (source, target) = open_pair(reflector, interfaces, dispatcher, protocol.name, &groups)?;
     let group_ips: IpSet = groups.iter().map(SocketAddr::ip).collect();
+    let stamp = |emit: Emit| {
+        if keep_device_source {
+            emit.keep_device_source()
+        } else {
+            emit
+        }
+    };
     // target -> source: announcements.
     let mut announcement = SimpleReflector::new(
         source,
@@ -409,7 +421,7 @@ pub(crate) fn build_pair(
         protocol.name,
         protocol.announcement_kind,
         protocol.announcement_verdict,
-        Emit::fixed(protocol.port, protocol.ttl),
+        stamp(Emit::fixed(protocol.port, protocol.ttl)),
     )
     .with_suppress(protocol.suppress);
     if let Some(rewrite) = rewrite {
@@ -445,6 +457,7 @@ pub(crate) fn build_pair(
             Delivery::new(reflector.target_peers.as_ref()),
             reflector.macs.clone(),
             protocol,
+            stamp(Emit::reply(protocol.ttl)),
             make_reply,
         )),
     );
