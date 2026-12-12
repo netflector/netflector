@@ -42,7 +42,7 @@ jobs:
     name: Port builds and runs (freebsd${{ matrix.os }}-${{ matrix.arch.name }})
     if: ${{ !inputs.skip_build }}
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ matrix.arch.kvm && 25 || 50 }}
+    timeout-minutes: ${{ matrix.arch.kvm && 25 || 70 }}
     env:
       FREEBSD_VM_ARCH: ${{ matrix.arch.name }}
       FREEBSD_VM_VERSION: ${{ matrix.os }}
