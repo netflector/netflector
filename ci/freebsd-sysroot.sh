@@ -35,7 +35,8 @@ TRIPLE=$(python3 "$(dirname "$0")/platforms.py" --freebsd "$ARCH" --field triple
 SYSROOT=$HOME/freebsd-sysroot
 
 mkdir -p "$SYSROOT"
-curl -fsSL "$BASE_URL" -o "$SYSROOT/base.txz"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 102400 \
+    --speed-time 60 "$BASE_URL" -o "$SYSROOT/base.txz"
 echo "$BASE_SHA  $SYSROOT/base.txz" | sha256sum -c - || {
     echo "error: base.txz hash mismatch; after a release bump, run ci/freebsd-pin.sh" >&2
     exit 1

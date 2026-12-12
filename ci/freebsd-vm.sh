@@ -127,7 +127,8 @@ EOF
 
 launch() {
     mkdir -p "$VM_DIR"
-    curl -fsSL "$IMAGE_URL" -o "$VM_DIR/$IMAGE.xz"
+    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --speed-limit 102400 \
+        --speed-time 60 "$IMAGE_URL" -o "$VM_DIR/$IMAGE.xz"
     echo "$IMAGE_SHA  $VM_DIR/$IMAGE.xz" | sha512sum -c - || {
         echo "error: image hash mismatch; after a release bump, run ci/freebsd-pin.sh" >&2
         exit 1
