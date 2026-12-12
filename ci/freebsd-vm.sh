@@ -218,9 +218,11 @@ wait_ssh() {
 
 # Root's login shell is csh; hand the command to sh on stdin instead of
 # fighting two shells' quoting. sshd's non-interactive PATH lacks /usr/local,
-# where everything pkg installs lives.
+# where everything pkg installs lives. PKG_RWHICH_DATABASE=NO: since 2.9 every
+# catalogue update otherwise also fetches and compresses the repository's full
+# file listing, which only pkg-rwhich(8) reads; 8 minutes under arm64 TCG.
 run() {
-    printf 'export PATH="$PATH:/usr/local/sbin:/usr/local/bin"\nset -eu\n%s\n' "$*" |
+    printf 'export PATH="$PATH:/usr/local/sbin:/usr/local/bin" PKG_RWHICH_DATABASE=NO\nset -eu\n%s\n' "$*" |
         ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" root@127.0.0.1 sh
 }
 
