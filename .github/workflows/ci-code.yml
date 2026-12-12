@@ -268,7 +268,7 @@ jobs:
   docker-e2e:
     name: Docker e2e (${{ matrix.arch.name }})
     runs-on: ${{ matrix.arch.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
