@@ -3,17 +3,13 @@
 # publish-plugin.yml when the tag pins a daemon newer than anything published (a
 # pair publish). One artifact per ABI: daemon-pkg-freebsd-<major>-<arch>.
 #
-# The VMs run the FreeBSD BASE of the OPNsense series each major serves, not the
-# newest point release: pkg stamps every package with the build host's
-# __FreeBSD_version, and pkg on the target rejects anything newer than its own
-# userland. The base releases are pinned in ci/freebsd<major>-opnsense.env; the
-# series each major serves is named by the plugins_branch matrix in
-# publish-plugin.yml and the gate matrix in pkg-deploy.yml; the authoritative
-# base number is __FreeBSD_version in opnsense/src stable/<series>
-# sys/sys/param.h.
+# The VMs run each major's oldest supported release, not the newest point release:
+# pkg stamps every package with the build host's __FreeBSD_version, and pkg on the
+# target rejects anything newer than its own userland. The releases are pinned in
+# ci/freebsd<major>-pkg.env.
 #
-# Series, majors, architectures, and generated matrices come from ci/platforms.toml.
-# Add the separate package-base pin with ci/freebsd-pin.sh <base> opnsense,
+# Majors, architectures, and generated matrices come from ci/platforms.toml.
+# Add a major's package-base pin with ci/freebsd-pin.sh <release> pkg,
 # then run python3 ci/platforms.py --write. See DEVELOP.md for the policy.
 name: Build daemon packages
 
@@ -33,7 +29,7 @@ jobs:
     timeout-minutes: ${{ matrix.arch.kvm && 30 || 60 }}
     env:
       FREEBSD_VM_ARCH: ${{ matrix.arch.name }}
-      FREEBSD_VM_VERSION: ${{ matrix.os }}-opnsense
+      FREEBSD_VM_VERSION: ${{ matrix.os }}-pkg
     strategy:
       # A publish is all-or-nothing: one failed ABI cancels the rest, and the
       # deploy tail never runs.

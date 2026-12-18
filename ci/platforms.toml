@@ -1,6 +1,6 @@
 # Deployment policy, shared by CI, release assets, and package publication.
-# Point releases and hashes remain in freebsd<major>[-opnsense].env: latest CI
-# kernels and the older OPNsense package userlands deliberately have different pins.
+# Point releases and hashes remain in freebsd<major>[-pkg].env: latest CI kernels
+# and the oldest-supported package userlands deliberately have different pins.
 freebsd_majors = [14, 15]
 freebsd_static_baseline = 14
 
@@ -50,10 +50,6 @@ packages = "qemu-system-arm qemu-efi-aarch64"
 arch = "arm64"
 runner = "macos-26"
 triple = "aarch64-apple-darwin"
-
-[[opnsense]]
-series = "26.1"
-major = 14
 
 [[opnsense]]
 series = "26.7"
