@@ -61,7 +61,7 @@ def catalog() -> dict:
         if not rows or len({row[field] for row in rows}) != len(rows):
             raise ValueError(f"{key}: empty or duplicate {field}")
     expected = {f"freebsd{major}.env" for major in majors}
-    expected |= {f"freebsd{major}-opnsense.env" for major in served}
+    expected |= {f"freebsd{major}-pkg.env" for major in majors}
     actual = {path.name for path in (ROOT / "ci").glob("freebsd*.env")}
     if expected != actual:
         raise ValueError(
@@ -116,18 +116,13 @@ def views(data: dict) -> dict:
         for row in freebsd
     )
     return {
-        "package-pins": [
-            f"ci/freebsd{major}-opnsense.env"
-            for major in sorted({row["major"] for row in data["opnsense"]})
-        ],
+        "package-pins": [f"ci/freebsd{major}-pkg.env" for major in data["freebsd_majors"]],
         "freebsd-ci": dict(
             os=data["freebsd_majors"],
             arch=[dict(**row, baseline=baseline) for row in freebsd],
         ),
         "freebsd-port": dict(os=data["freebsd_majors"], arch=freebsd),
-        "freebsd-package": dict(
-            os=sorted({row["major"] for row in data["opnsense"]}), arch=freebsd
-        ),
+        "freebsd-package": dict(os=data["freebsd_majors"], arch=freebsd),
         "freebsd-majors": dict(os=data["freebsd_majors"]),
         "docker-native": dict(
             arch=[dict(name=row["arch"], runner=row["runner"]) for row in native]
@@ -202,7 +197,7 @@ def main() -> int:
     args = parser.parse_args()
     data = catalog()
     if args.abis:
-        for major in sorted({row["major"] for row in data["opnsense"]}):
+        for major in sorted(data["freebsd_majors"]):
             for row in data["freebsd"]:
                 print(f"FreeBSD:{major}:{row['abi']}")
     elif args.abi_arches:

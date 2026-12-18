@@ -130,12 +130,13 @@ python3 ci/platforms.py --write   # regenerate the marked blocks
 python3 ci/platforms.py --check   # fail on drift, or on a pin file the catalog does not name
 ```
 
-The two FreeBSD pin families are separate: `freebsd<major>.env` selects the CI kernel and the
-release sysroot; `freebsd<major>-opnsense.env` selects the older userland that stamps the daemon
-packages for that OPNsense series. `ci/freebsd-pin.sh` refreshes the hashes. A major also has its
-Renovate manager and rule in `renovate.json`. A retired series leaves the catalog and its
-package-base pin; a published tree the catalog does not name is outside the all-ABIs-published
-check.
+The two FreeBSD pin families are separate: `freebsd<major>.env` follows the newest point release
+and selects the CI kernel and the release sysroot; `freebsd<major>-pkg.env` holds the major's oldest
+supported release, whose userland stamps the daemon packages and which that major's OPNsense VMs
+convert from. `ci/freebsd-pin.sh` refreshes the hashes. A major also has its Renovate manager and
+rule in `renovate.json`; the package-base pin moves by hand when its release reaches EOL. A
+retired OPNsense series only leaves the catalog; a retired major leaves it with both pins, and a
+published tree the catalog does not name is outside the all-ABIs-published check.
 
 `ci/freebsd-ci-setup.sh` installs QEMU, enables KVM where the runner has it, and launches the
 selected VM; `ci/freebsd-cross-env.sh` prepares the sysroot and exports the target's linker and

@@ -179,12 +179,11 @@ jobs:
       matrix:
         # BEGIN platforms: opnsense
         include:
-          - {"opnsense": "26.1", "os": 14, "plugins_branch": "stable/26.1", "abi": "FreeBSD:14:amd64"}
           - {"opnsense": "26.7", "os": 15, "plugins_branch": "stable/26.7", "abi": "FreeBSD:15:amd64"}
         # END platforms
     env:
       FREEBSD_VM_ARCH: amd64
-      FREEBSD_VM_VERSION: '${{ matrix.os }}-opnsense'
+      FREEBSD_VM_VERSION: '${{ matrix.os }}-pkg'
       FREEBSD_VM_EXTRA_NICS: '2'
     steps:
       - name: Check out repository

@@ -50,7 +50,7 @@ class PlatformTests(unittest.TestCase):
             platforms.sync(platforms.catalog(), False)
 
     def test_a_retired_package_pin_cannot_silently_keep_an_abi_active(self) -> None:
-        (platforms.ROOT / "ci/freebsd13-opnsense.env").touch()
+        (platforms.ROOT / "ci/freebsd13-pkg.env").touch()
         with self.assertRaises(ValueError):
             platforms.catalog()
 
