@@ -1,7 +1,6 @@
 # The heavy half of a daemon publish: build the port's package for every ABI the
-# pkg repository serves. Called by publish-daemon.yml on every port change and by
-# publish-plugin.yml when the tag pins a daemon newer than anything published (a
-# pair publish). One artifact per ABI: daemon-pkg-freebsd-<major>-<arch>.
+# pkg repository serves. Called by publish-daemon.yml on every port change. One
+# artifact per ABI: daemon-pkg-freebsd-<major>-<arch>.
 #
 # The VMs run each major's oldest supported release, not the newest point release:
 # pkg stamps every package with the build host's __FreeBSD_version, and pkg on the

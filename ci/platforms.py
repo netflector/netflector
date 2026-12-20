@@ -39,7 +39,6 @@ CONSUMERS = {
     "ci-port.yml": ["freebsd-port", "freebsd-majors"],
     "ci-opnsense.yml": ["opnsense"],
     "build-daemon-pkgs.yml": ["freebsd-package"],
-    "publish-plugin.yml": ["opnsense"],
     "pkg-deploy.yml": ["opnsense"],
     "release.yml": ["release", "images"],
 }
@@ -191,7 +190,6 @@ def main() -> int:
     operation.add_argument("--check", action="store_true")
     operation.add_argument("--write", action="store_true")
     operation.add_argument("--abis", action="store_true")
-    operation.add_argument("--abi-arches", action="store_true")
     operation.add_argument("--freebsd", choices=("amd64", "arm64"), metavar="ARCH")
     parser.add_argument("--field", choices=("triple", "packages", "kvm"))
     args = parser.parse_args()
@@ -200,8 +198,6 @@ def main() -> int:
         for major in sorted(data["freebsd_majors"]):
             for row in data["freebsd"]:
                 print(f"FreeBSD:{major}:{row['abi']}")
-    elif args.abi_arches:
-        print(" ".join(row["abi"] for row in data["freebsd"]))
     elif args.freebsd:
         if not args.field:
             parser.error("--freebsd requires --field")

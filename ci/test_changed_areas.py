@@ -28,7 +28,8 @@ class ChangedAreas(unittest.TestCase):
         self.assertEqual(ca.areas(["tools/new-thing.sh"]), only("code"))
 
     def test_pipeline_files_run_their_pipeline_alone(self) -> None:
-        self.assertEqual(ca.areas(["dist/opnsense/net/netflector/Makefile"]), only("opnsense"))
+        self.assertEqual(ca.areas(["ci/opnsense-plugin.env"]), only("opnsense"))
+        self.assertEqual(ca.areas(["ci/opnsense-gate-config.xml"]), only("opnsense"))
         self.assertEqual(ca.areas(["ci/modelcheck.php"]), only("opnsense"))
         for pin in ca.PACKAGE_PINS:
             self.assertEqual(ca.areas([pin]), only("opnsense"), pin)
@@ -46,7 +47,7 @@ class ChangedAreas(unittest.TestCase):
         self.assertEqual(ca.areas(["dist/freebsd/net/netflector/Makefile"]), only("opnsense", "port"))
 
     def test_a_mixed_change_runs_each_touched_lane(self) -> None:
-        self.assertEqual(ca.areas(["README.md", "src/main.rs", "dist/opnsense/x"]), only("code", "opnsense"))
+        self.assertEqual(ca.areas(["README.md", "src/main.rs", "ci/opnsense-plugin.env"]), only("code", "opnsense"))
 
     def test_every_ignored_path_belongs_to_a_pipeline(self) -> None:
         # The code lanes ignore a path only because a pipeline runs for it instead; a path ignored

@@ -10,7 +10,7 @@ import sys
 
 import platforms
 
-# The package pins follow the OPNsense series in the catalog; listing them here would drift.
+# The package pins follow the FreeBSD majors in the catalog; listing them here would drift.
 PACKAGE_PINS = tuple(platforms.views(platforms.catalog())["package-pins"])
 
 CATALOG = (
@@ -20,7 +20,7 @@ CATALOG = (
     "ci/freebsd-ci-setup.sh",
 )
 OPNSENSE = CATALOG + (
-    "dist/opnsense/",
+    "ci/opnsense-plugin.env",
     "dist/freebsd/",
     ".github/workflows/ci-opnsense.yml",
     *PACKAGE_PINS,
@@ -30,9 +30,10 @@ OPNSENSE = CATALOG + (
     "ci/freebsd-plugin-package.sh",
     "ci/freebsd-to-opnsense.sh",
     "ci/opnsense-exercise.sh",
+    "ci/opnsense-gate-config.xml",
     "ci/modelcheck.php",
-    # Shared with the code lanes, which never reach its OPNsense-only paths (the cloud-init
-    # seed and the extra NIC), so the pipeline runs on it as well.
+    # Shared with the code lanes, which never reach its OPNsense-only path (the extra NIC),
+    # so the pipeline runs on it as well.
     "ci/freebsd-vm.sh",
     "ci/pkg-published.sh",
 )
@@ -55,11 +56,11 @@ SUPPLY_CHAIN = (
     "ci/supply-chain-pin.sh",
     ".github/workflows/ci-supply-chain.yml",
 )
-# The two distribution trees and the files only a pipeline consumes. Markdown is ignored too, but
+# The distribution tree and the files only a pipeline consumes. Markdown is ignored too, but
 # for the README: a config test loads every TOML example in it.
 CODE_IGNORES = (
     "dist/freebsd/",
-    "dist/opnsense/",
+    "ci/opnsense-plugin.env",
     ".github/workflows/ci-port.yml",
     "ci/port-install.sh",
     "ci/port-e2e.sh",
@@ -73,6 +74,7 @@ CODE_IGNORES = (
     "ci/freebsd-plugin-package.sh",
     "ci/freebsd-to-opnsense.sh",
     "ci/opnsense-exercise.sh",
+    "ci/opnsense-gate-config.xml",
     "ci/modelcheck.php",
     "ci/pkg-published.sh",
 )

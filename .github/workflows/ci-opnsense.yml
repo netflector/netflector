@@ -1,57 +1,32 @@
-# The plugin exercised the way a user gets it: installed with the daemon on a
-# real converted OPNsense of each supported series. publish-plugin runs this
-# before packaging.
+# Upstream's plugin, at the commit ci/opnsense-plugin.env pins, exercised the way a
+# user gets it: installed with the daemon on a real converted OPNsense of each
+# supported series.
 #
-# Called from ci.yml when a change touches the plugin, the package pins or the FreeBSD
-# scripts (the lists live in ci/changed_areas.py), and from publish-plugin before packaging.
+# Called from ci.yml when a change touches the plugin pin, its fixtures, the package
+# pins or the FreeBSD scripts (the lists live in ci/changed_areas.py).
 name: OPNsense CI
 
 on:
   workflow_call:
-    inputs:
-      # For publish-plugin: pkg-deploy's gate runs the same journey against
-      # the signed artifacts, so the exercise would only duplicate it.
-      skip_exercise:
-        type: boolean
-        default: false
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  lint:
-    name: Lint the plugin sources
+  checks:
+    name: Plugin pin and published-probe
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install xmllint
+      - name: Plugin pin names upstream
         run: |
-          sudo apt-get update || true
-          sudo apt-get install -y --no-install-recommends libxml2-utils
-      # By shebang as well as by extension: the syshook and the .inc carry neither.
-      - name: PHP syntax
-        run: |
-          set -e
-          for f in $(find dist/opnsense -type f); do
-            case "$f" in
-              *.php|*.inc) php -l "$f" ;;
-              *) if head -1 "$f" | grep -q '^#!.*php'; then php -l "$f"; fi ;;
-            esac
-          done
-      - name: Shell syntax
-        run: |
-          set -e
-          for f in $(find dist/opnsense -type f); do
-            case "$f" in
-              *.sh) sh -n "$f" ;;
-              *) if head -1 "$f" | grep -q '^#!.*sh$'; then sh -n "$f"; fi ;;
-            esac
-          done
-      - name: XML well-formed
-        run: find dist/opnsense -name '*.xml' -exec xmllint --noout {} +
+          . ci/opnsense-plugin.env
+          if [ "$PLUGIN_REPO" != https://github.com/opnsense/plugins ]; then
+            echo "::warning::the plugin pin names ${PLUGIN_REPO}; point it back at opnsense/plugins before merging"
+          fi
       # The publish guards read this; nothing else would run it before a publish does.
       - name: Published-probe answers both ways
         run: |
@@ -85,14 +60,12 @@ jobs:
             || { echo "::error::half-finished publish reported as published"; exit 1; }
 
   # One VM per series: build the plugin package on stock FreeBSD, then convert
-  # the VM to OPNsense and put the package through the whole user journey. The
-  # daemon is the published package the port pins; when that version is not
-  # published yet (the pair state), it is built from the port instead.
+  # the VM to OPNsense and put the package through the whole user journey with
+  # the daemon the port pins.
   exercise:
     name: Package and exercise on OPNsense ${{ matrix.opnsense }}
-    if: ${{ !inputs.skip_exercise }}
     runs-on: ubuntu-26.04
-    # Sized for the pair-state daemon build on top of the conversion.
+    # Sized for the daemon build from the port on top of the conversion.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -131,8 +104,8 @@ jobs:
           pkg="netflector-${version}.pkg"
           # PRs always build from the port: this pipeline is the only one that fires on
           # ci/freebsd-port-package.sh, and once the pinned version is published the fetch
-          # succeeds and the script never runs. A publish prefers the published package and
-          # falls back to the port only in the pair state, as build-daemon-pkgs.yml does.
+          # succeeds and the script never runs. A dispatched run prefers the published
+          # package and falls back to the port while the pinned version is unpublished.
           if [ '${{ github.event_name }}' = pull_request ] \
               || ! ci/freebsd-vm.sh run "fetch -qo /root/netflector.pkg '$base/latest/$pkg' \
                                          || fetch -qo /root/netflector.pkg '$base/archive/$pkg'"; then

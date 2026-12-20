@@ -267,12 +267,9 @@ On a CARP failover pair, `netflector_carp_vhid` confines the service to the MAST
 reflecting too would send a second copy of everything, and on a `bidirectional` entry the two would
 relay each other's re-emits without end; netflector(8) has the details.
 
-On OPNsense, install the plugin instead. It pulls in the daemon and owns the configuration and the
-service from its GUI page under Services > Netflector:
-
-```sh
-pkg install os-netflector
-```
+On OPNsense 26.7.8 and later, install the os-netflector plugin from System > Firmware > Plugins. It
+comes from OPNsense's own repository and pulls in the daemon; its GUI page under Services > Netflector
+owns the configuration and the service.
 
 ## Configuration
 

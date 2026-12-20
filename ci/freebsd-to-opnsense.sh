@@ -11,7 +11,7 @@ HERE="$(dirname "$0")"
 
 b64=$(base64 < "${FREEBSD_VM_DIR:-$HOME/.freebsd-vm}/id_ed25519.pub" | tr -d '\n')
 sed "s|__SSH_PUBKEY_B64__|$b64|" \
-    dist/opnsense/net/netflector/test/gate-config.xml > config.xml
+    ci/opnsense-gate-config.xml > config.xml
 "$HERE"/freebsd-vm.sh run 'mkdir -p /conf'
 "$HERE"/freebsd-vm.sh push config.xml /conf/config.xml
 
