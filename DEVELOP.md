@@ -142,3 +142,15 @@ published tree the catalog does not name is outside the all-ABIs-published check
 selected VM; `ci/freebsd-cross-env.sh` prepares the sysroot and exports the target's linker and
 runner for a cross-building lane. Both assume an Ubuntu GitHub runner; `ci/freebsd-vm.sh` is the
 layer underneath.
+
+## OPNsense plugin
+
+The plugin lives in [opnsense/plugins](https://github.com/opnsense/plugins/tree/master/net/netflector),
+and changes to it go there as pull requests. `ci/opnsense-plugin.env` pins the commit the OPNsense
+pipeline builds it from. Bump it by hand, together with the fixtures the new plugin needs
+(`ci/opnsense-gate-config.xml`, `ci/modelcheck.php`, `ci/opnsense-exercise.sh`). To run a plugin
+change through CI before its upstream pull request, point the pin at a fork's commit on a branch; the
+pipeline warns until it names opnsense/plugins again, and main only takes upstream commits.
+
+The daemon publish gate installs the plugin OPNsense ships, not the pinned one, so a fixture check
+for a field OPNsense has not shipped yet must run only where the installed plugin's model defines it.

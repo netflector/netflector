@@ -1,22 +1,22 @@
-# The shared publish logic: take whatever package artifacts the caller built
-# (daemon set, plugin, or both), advance netflector/pkg by exactly one commit,
-# and let Pages serve it. A tree's latest/ holds only the newest version of each
-# package: pkg resolves a repo package's dependencies by name, so with several
-# netflector versions in one catalogue every os-netflector entry reports a
-# "duplicate dependency listing". Superseded packages move to archive/ beside
-# it, which pkg repo does not index; they stay fetchable for `pkg add <url>`.
-# Signing is at the catalogue level: `pkg repo` signs packagesite, which carries
-# every package's SHA256, so one signature per tree covers daemon and plugin
-# alike.
+# The publish tail: take the daemon packages the caller built, advance
+# netflector/pkg by exactly one commit, and let Pages serve it. A tree's latest/
+# holds only the newest version of each package: pkg resolves a repo package's
+# dependencies by name, so with several netflector versions in one catalogue
+# every os-netflector entry the trees still hold reports a "duplicate dependency
+# listing". Superseded packages move to archive/ beside it, which pkg repo does
+# not index; they stay fetchable for `pkg add <url>`. Signing is at the catalogue
+# level: `pkg repo` signs packagesite, which carries every package's SHA256, so
+# one signature per tree covers everything in it.
 #
 # The gate runs on real OPNsense, one VM per supported release, each consuming
 # its own ABI tree: opnsense-bootstrap converts the stock FreeBSD VM of the
-# matching major, then the plugin installs from the freshly signed tree and
-# configd renders the config the way a user's firewall would.
+# matching major, the daemon installs from the freshly signed tree and the plugin
+# from OPNsense's own repository, and configd renders the config the way a
+# user's firewall would.
 #
 # Serialization note: the pkg-publish concurrency group lives at the TOP level
-# of both caller workflows, not here -- job-level groups cannot stop the
-# stages of two publishes from interleaving.
+# of the caller workflow, not here -- job-level groups cannot stop the stages
+# of two publishes from interleaving.
 name: Publish to the pkg repository
 
 on:
@@ -69,7 +69,6 @@ jobs:
             printf '%s\n' "${pkgs[0]}"
           }
           daemon_version=''
-          plugin_version=''
           for dir in incoming/daemon-pkg-freebsd-*; do
             pkg=$(one_pkg "$dir")
             base=${dir##*/daemon-pkg-freebsd-}
@@ -86,31 +85,11 @@ jobs:
             fi
             daemon_version=$version
           done
-          abi_arches=$(python3 ci/platforms.py --abi-arches)
-          for dir in incoming/plugin-pkg-freebsd-*; do
-            pkg=$(one_pkg "$dir")
-            os=${dir##*-}
-            for arch in $abi_arches; do
-              tree="pkg-repo/opnsense/FreeBSD:${os}:${arch}/latest"
-              mkdir -p "$tree"
-              cp "$pkg" "$tree/"
-            done
-            version=$(basename "$pkg" .pkg)
-            version=${version#os-netflector-}
-            if [ -n "$plugin_version" ] && [ "$version" != "$plugin_version" ]; then
-              echo "plugin version mismatch across majors: ${plugin_version} vs ${version}" >&2
-              exit 1
-            fi
-            plugin_version=$version
-          done
-          if [ -z "${daemon_version}${plugin_version}" ]; then
+          if [ -z "$daemon_version" ]; then
             echo "no package artifacts to publish" >&2
             exit 1
           fi
-          message=''
-          [ -n "$daemon_version" ] && message="daemon ${daemon_version}"
-          [ -n "$plugin_version" ] && message="${message:+${message} + }plugin ${plugin_version}"
-          echo "message=$message" >> "$GITHUB_OUTPUT"
+          echo "message=daemon ${daemon_version}" >> "$GITHUB_OUTPUT"
       - name: Prepare and launch FreeBSD
         run: ci/freebsd-ci-setup.sh
       - name: Wait for the VM
@@ -220,17 +199,19 @@ jobs:
           EOF
             pkg update -r netflector
           '
-      # The exact pair the tree offers, installed the way users install it:
-      # the plugin's OPNsense dependencies come from their mirrors, the daemon
-      # from our signed repo.
-      - name: Install and exercise the pair
+      # The daemon the tree offers with the plugin OPNsense ships, which is what a
+      # firewall with this repository added runs.
+      - name: Install and exercise the daemon with OPNsense's plugin
         shell: bash
         run: |
-          ci/freebsd-vm.sh run 'pkg install -y os-netflector' 2>&1 | tee install.log
+          ci/freebsd-vm.sh run 'pkg install -y -r netflector netflector' 2>&1 | tee install.log
+          ci/freebsd-vm.sh run 'pkg install -y -r OPNsense os-netflector' 2>&1 | tee -a install.log
           if grep -q 'duplicate dependency' install.log; then
             echo "::error::pkg reports a duplicate dependency: a catalogue lists a package more than once"
             exit 1
           fi
+          # The plugin's install must not have swapped in OPNsense's own daemon.
+          ci/freebsd-vm.sh run 'test "$(pkg query %R netflector)" = netflector'
           ci/opnsense-exercise.sh
       - name: VM console log
         if: always()

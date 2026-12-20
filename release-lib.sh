@@ -1,8 +1,8 @@
 # shellcheck shell=sh
-# Shared checks for release.sh and release-os.sh. Sourced, not executed; the
-# callers run `set -eu` and cd to the repo root first.
+# Checks for release.sh. Sourced, not executed; the caller runs `set -eu` and
+# cds to the repo root first.
 
-# The GitHub owner/repo, for the callers' hand-off messages.
+# The GitHub owner/repo, for the caller's hand-off messages.
 repo_slug() {
     git config --get remote.origin.url | sed -e 's#^.*github\.com[:/]##' -e 's#\.git$##'
 }

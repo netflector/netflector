@@ -1,8 +1,9 @@
 # Releasing
 
-Three artifacts, in order: the daemon release (tag, binaries, image), the FreeBSD daemon package,
-then the OPNsense plugin. The order matters: the package is built from the release, and the plugin
-publish validates its rendered config against the daemon package already published.
+Two artifacts, in order: the daemon release (tag, binaries, image), then the FreeBSD daemon package,
+which is built from the release. The OPNsense plugin lives in
+[opnsense/plugins](https://github.com/opnsense/plugins/tree/master/net/netflector) and ships with
+OPNsense.
 
 ## Daemon
 
@@ -35,7 +36,7 @@ ci/port-sync.py --update <version>
 
 Merge that to main. `publish-daemon.yml` fires on any push to main touching
 `dist/freebsd/net/netflector/**`, builds the port in per-ABI FreeBSD VMs, verifies the result on
-real OPNsense, and publishes the re-signed catalogue trees to the
+real OPNsense with the plugin OPNsense ships, and publishes the re-signed catalogue trees to the
 [package repository](https://github.com/netflector/pkg).
 
 The workflow first compares the port's `DISTVERSION` (plus `PORTREVISION`, if set) against the
@@ -43,24 +44,10 @@ published trees and skips silently when that version is already there. So a chan
 packaged content that does not come with a version change (an rc script edit, a new file) must bump
 `PORTREVISION`, or nothing is published.
 
-## OPNsense plugin
-
-The OPNsense plugin releases separately: bump `PLUGIN_VERSION` in
-`dist/opnsense/net/netflector/Makefile`, merge, then run `./release-os.sh` from a clean synced `main`.
-It does the same local half and tags `os-v<version>`; the tag hands off to `publish-plugin.yml`, which
-runs the OPNsense pipeline on the tagged commit, packages the plugin for each supported FreeBSD major
-(plus the daemon when the version the port pins is not yet published) and publishes everything to the
-[package repository](https://github.com/netflector/pkg).
-
-A plugin content or metadata change ships only with a `PLUGIN_VERSION` bump: the publish is
-tag-driven and the workflow refuses a tag that does not match `PLUGIN_VERSION`, so without a bump
-there is no new tag to cut. `PLUGIN_REVISION` is no substitute; `release-os.sh` tags
-`os-v<version>` and a revision is not part of that version.
-
 ## Repeating a failed run
 
 A re-run repeats a run with the workflow files it started with, so it cannot pick up a fix made since.
 When a daemon publish failed on something fixed on main afterwards (a job budget, a CI script), run
 `Publish daemon` by hand from main instead (Actions > Publish daemon > Run workflow); it skips a
-version that is already published. `Release` and `Publish plugin` can be run by hand too, from their
-tag only, and then use the tag's own workflow files as a re-run does: a fix they need means a new tag.
+version that is already published. `Release` can be run by hand too, from its tag only, and then
+uses the tag's own workflow files as a re-run does: a fix it needs means a new tag.

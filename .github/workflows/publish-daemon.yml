@@ -75,11 +75,9 @@ jobs:
     needs: verify-ci
     uses: ./.github/workflows/build-daemon-pkgs.yml
 
-  # If the gate in the tail fails here, the new daemon is incompatible with the
-  # published plugin. That is a signal, not an incident: release a bridge plugin
-  # first when the config change allows one, or tag the new plugin release --
-  # publish-plugin.yml detects the unpublished daemon and carries both out
-  # atomically.
+  # If the gate in the tail fails here, the new daemon does not work with the
+  # plugin OPNsense ships, and nothing is published. Make the daemon accept what
+  # that plugin renders, then dispatch this workflow from main.
   deploy:
     needs: build
     uses: ./.github/workflows/pkg-deploy.yml
