@@ -14,13 +14,6 @@ use crate::sys::{
 /// A DIAL listener fields a few short-lived client fetches; 16 is ample.
 const LISTEN_BACKLOG: c_int = 16;
 
-/// `<netinet/in.h>`'s option for the range an ephemeral port comes from, and its high (dynamic)
-/// range; libc has neither.
-#[cfg(any(target_os = "macos", target_os = "freebsd"))]
-const IP_PORTRANGE: c_int = 19;
-#[cfg(any(target_os = "macos", target_os = "freebsd"))]
-const IP_PORTRANGE_HIGH: c_int = 1;
-
 /// A listener, an accepted connection, or an outbound connection still completing its
 /// non-blocking `connect`.
 pub(crate) struct TcpSocket {
@@ -44,8 +37,8 @@ impl TcpSocket {
         setsockopt(
             fd.as_raw_fd(),
             libc::IPPROTO_IP,
-            IP_PORTRANGE,
-            &IP_PORTRANGE_HIGH,
+            libc::IP_PORTRANGE,
+            &libc::IP_PORTRANGE_HIGH,
         )?;
         crate::sys::bind(fd.as_raw_fd(), IpAddr::V4(addr), 0, 0)?;
         // SAFETY: `fd` is a valid bound socket; `listen` marks it passive.
@@ -316,9 +309,9 @@ mod tests {
     fn a_listener_takes_its_port_from_the_high_range() {
         let listener = TcpSocket::listen(Ipv4Addr::LOCALHOST).expect("listen on loopback");
         let range =
-            crate::sys::getsockopt_int(listener.as_raw_fd(), libc::IPPROTO_IP, IP_PORTRANGE)
+            crate::sys::getsockopt_int(listener.as_raw_fd(), libc::IPPROTO_IP, libc::IP_PORTRANGE)
                 .expect("getsockopt(IP_PORTRANGE) failed");
-        assert_eq!(range, IP_PORTRANGE_HIGH);
+        assert_eq!(range, libc::IP_PORTRANGE_HIGH);
     }
 
     #[test]
