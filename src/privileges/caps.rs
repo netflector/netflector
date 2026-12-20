@@ -10,12 +10,10 @@
 use std::io;
 use std::os::fd::AsRawFd;
 
+use libc::{CAP_NET_RAW, CAP_SETGID, CAP_SETUID};
+
 use super::{PrivilegeError, ProxyPin};
 use crate::interface::InterfaceName;
-
-const CAP_SETGID: u32 = 6;
-const CAP_SETUID: u32 = 7;
-const CAP_NET_RAW: u32 = 13;
 
 /// A set of capabilities, bit `n` for capability `n`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +22,7 @@ struct CapSet(u64);
 impl CapSet {
     const EMPTY: Self = Self(0);
 
-    const fn of(capability: u32) -> Self {
+    const fn of(capability: libc::c_int) -> Self {
         Self(1 << capability)
     }
 
@@ -58,25 +56,6 @@ impl Sets {
             inheritable: CapSet::EMPTY,
         }
     }
-}
-
-/// `_LINUX_CAPABILITY_VERSION_3`, for [`Header::version`].
-const VERSION_3: u32 = 0x2008_0522;
-
-/// `struct __user_cap_header_struct`.
-#[repr(C)]
-struct Header {
-    version: u32,
-    pid: libc::c_int,
-}
-
-/// `struct __user_cap_data_struct`; version 3 takes two, the low 32 capabilities first.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Data {
-    effective: u32,
-    permitted: u32,
-    inheritable: u32,
 }
 
 /// What pinning a socket with no capability in effect showed.
@@ -184,13 +163,17 @@ fn probe(iface: &InterfaceName) -> Pin {
 
 /// This thread's capability sets.
 fn get() -> Result<Sets, PrivilegeError> {
-    let mut header = Header {
-        version: VERSION_3,
+    let mut header = libc::__user_cap_header_struct {
+        version: libc::_LINUX_CAPABILITY_VERSION_3,
         pid: 0,
     };
-    let mut data = [Data::default(); 2];
+    let mut data = [libc::__user_cap_data_struct {
+        effective: 0,
+        permitted: 0,
+        inheritable: 0,
+    }; libc::_LINUX_CAPABILITY_U32S_3];
     // SAFETY: capget reads the header and writes the two version-3 data structs `data` holds.
-    let rc = unsafe { libc::syscall(libc::SYS_capget, &raw mut header, data.as_mut_ptr()) };
+    let rc = unsafe { libc::capget(&raw mut header, data.as_mut_ptr()) };
     if rc != 0 {
         return Err(failed("capget", io::Error::last_os_error()));
     }
@@ -204,8 +187,8 @@ fn get() -> Result<Sets, PrivilegeError> {
 
 /// Set this thread's capability sets.
 fn set(sets: Sets) -> Result<(), PrivilegeError> {
-    let mut header = Header {
-        version: VERSION_3,
+    let mut header = libc::__user_cap_header_struct {
+        version: libc::_LINUX_CAPABILITY_VERSION_3,
         pid: 0,
     };
     #[expect(
@@ -213,13 +196,13 @@ fn set(sets: Sets) -> Result<(), PrivilegeError> {
         reason = "splitting a 64-bit mask in halves"
     )]
     let half = |set: CapSet, shift: u32| (set.0 >> shift) as u32;
-    let data = [0, 32].map(|shift| Data {
+    let mut data = [0, 32].map(|shift| libc::__user_cap_data_struct {
         effective: half(sets.effective, shift),
         permitted: half(sets.permitted, shift),
         inheritable: half(sets.inheritable, shift),
     });
     // SAFETY: capset reads the header and the two version-3 data structs `data` holds.
-    let rc = unsafe { libc::syscall(libc::SYS_capset, &raw mut header, data.as_ptr()) };
+    let rc = unsafe { libc::capset(&raw mut header, data.as_mut_ptr()) };
     if rc != 0 {
         return Err(failed("capset", io::Error::last_os_error()));
     }
@@ -272,7 +255,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "switches account and capabilities through raw syscalls"
+        ignore = "switches account and capabilities through libc, which Miri cannot run"
     )]
     fn the_switch_keeps_cap_net_raw_only_where_the_pin_needs_it() {
         if let Ok(mode) = std::env::var(CHILD_MODE) {
@@ -292,7 +275,7 @@ mod tests {
                 // SAFETY: the closure makes one async-signal-safe call between fork and exec.
                 unsafe {
                     command.pre_exec(|| {
-                        let (cap, zero) = (libc::c_ulong::from(CAP_SETUID), 0);
+                        let (cap, zero) = (libc::c_ulong::from(CAP_SETUID.cast_unsigned()), 0);
                         if libc::prctl(libc::PR_CAPBSET_DROP, cap, zero, zero, zero) == 0 {
                             Ok(())
                         } else {
